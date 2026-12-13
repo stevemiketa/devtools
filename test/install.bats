@@ -9,7 +9,7 @@ setup() { setup_sandbox; }
   run -0 ./install
 
   [ "$(readlink "$HOME/bin/bootstrap")" = "$REPO/bin/bootstrap" ]
-  [ "$output" = "install: linked $HOME/bin/bootstrap" ]
+  has_line "install: linked $HOME/bin/bootstrap"
 }
 
 @test "a Tool run through its ~/bin link finds the shared modules in the clone" {

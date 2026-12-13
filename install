@@ -43,8 +43,28 @@ uninstall_tools() {
   done
 }
 
+# Copy devtools' startup file to ~/.dotfiles/devtools, overwriting it on
+# every run. Says so only when the copy's contents change.
+install_startup_file() {
+  local file=$DEVTOOLS_ROOT/config/devtools copy=$HOME/.dotfiles/devtools
+  local verb=updated
+  if [ ! -e "$copy" ]; then
+    verb=created
+  elif [ "$(cksum < "$copy")" = "$(cksum < "$file")" ]; then
+    verb=
+  fi
+  mkdir -p "$HOME/.dotfiles"
+  cp "$file" "$copy"
+  if [ -n "$verb" ]; then
+    info "$verb $copy"
+  fi
+}
+
 case "$*" in
-  "") install_tools ;;
+  "")
+    install_tools
+    install_startup_file
+    ;;
   --uninstall) uninstall_tools ;;
   *) die "usage: ./install [--uninstall]" ;;
 esac

@@ -57,6 +57,17 @@ calls() {
   fi
 }
 
+# has_line TEXT: the last `run` printed TEXT as one whole line, among others.
+# shellcheck disable=SC2154 # bats' `run` sets lines and output
+has_line() {
+  local line
+  for line in "${lines[@]}"; do
+    [ "$line" = "$1" ] && return 0
+  done
+  printf 'no line "%s" in:\n%s\n' "$1" "$output" >&2
+  return 1
+}
+
 # git_repo DIR: create an empty git repository at DIR, such as a Target repo.
 # Uses the system's real git (`command -p`), even when a test fakes git.
 git_repo() {
