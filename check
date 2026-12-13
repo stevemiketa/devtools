@@ -1,0 +1,13 @@
+#!/bin/bash
+# Lint and test devtools.
+#
+#   ./check    (or: make check)
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")"
+
+shellcheck install check bin/* lib/*.sh
+# SC2016: fake scripts are single-quoted on purpose; they expand when the
+# fake runs.
+shellcheck --exclude=SC2016 test/*.bash test/*.bats
+bats test

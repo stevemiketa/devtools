@@ -1,0 +1,50 @@
+#!/bin/bash
+# Install devtools' Tools into ~/bin, or remove them with --uninstall.
+#
+#   ./install                (or: make install)
+#   ./install --uninstall    (or: make uninstall)
+set -euo pipefail
+
+DEVTOOLS_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+# shellcheck source=lib/messages.sh
+. "$DEVTOOLS_ROOT/lib/messages.sh"
+
+# is_devtools_link LINK TOOL: LINK is devtools' link to TOOL in this clone.
+is_devtools_link() {
+  [ -L "$1" ] && [ "$(readlink "$1")" = "$2" ]
+}
+
+# Link every Tool in bin/ into ~/bin. Entries that aren't ours are left alone.
+install_tools() {
+  local tool link
+  mkdir -p "$HOME/bin"
+  for tool in "$DEVTOOLS_ROOT"/bin/*; do
+    link=$HOME/bin/${tool##*/}
+    if is_devtools_link "$link" "$tool"; then
+      continue
+    elif [ -e "$link" ] || [ -L "$link" ]; then
+      warn "$link is not a devtools link, so it was left alone"
+    else
+      ln -s "$tool" "$link"
+      info "linked $link"
+    fi
+  done
+}
+
+# Remove devtools' links from ~/bin, and nothing else.
+uninstall_tools() {
+  local tool link
+  for tool in "$DEVTOOLS_ROOT"/bin/*; do
+    link=$HOME/bin/${tool##*/}
+    if is_devtools_link "$link" "$tool"; then
+      rm "$link"
+      info "removed $link"
+    fi
+  done
+}
+
+case "$*" in
+  "") install_tools ;;
+  --uninstall) uninstall_tools ;;
+  *) die "usage: ./install [--uninstall]" ;;
+esac
