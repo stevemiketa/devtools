@@ -1,6 +1,11 @@
 #!/bin/bash
 # bootstrap: prepare a Target repo for agent-assisted work.
-# Placeholder until the Bootstrap is built (stevemiketa/devtools#5).
+#
+#   bootstrap [TARGET] [--yes]
+#
+# TARGET defaults to the current directory. --yes installs missing
+# Requirements without asking. Stops at the first failure; every step checks
+# before acting, so running it again carries on where it stopped.
 set -euo pipefail
 
 # Follow this Tool's ~/bin link back to the clone, then load the shared modules.
@@ -15,5 +20,45 @@ done
 DEVTOOLS_ROOT=$(cd "$(dirname "$self")/.." && pwd -P)
 # shellcheck source=lib/messages.sh
 . "$DEVTOOLS_ROOT/lib/messages.sh"
+# shellcheck source=lib/requirements.sh
+. "$DEVTOOLS_ROOT/lib/requirements.sh"
 
-die "not implemented yet"
+# The Bootstrap's Requirements, in the order they are installed. Each is
+# defined in lib/requirements.sh. NAME>=VERSION accepts VERSION or later.
+REQUIREMENTS=(
+  homebrew      # installs the other Requirements
+  git           # the Target repo; Homebrew
+  'node>=22.20' # brings npx; the skills CLI's minimum
+  gh            # Matt Pocock's skills use it for GitHub issues
+  claude-code   # runs the setup skill
+)
+
+USAGE="usage: bootstrap [TARGET] [--yes]"
+
+main() {
+  local target="" confirm=--ask arg
+  for arg in "$@"; do
+    case $arg in
+      --yes) confirm=--yes ;;
+      -*) die "$USAGE" ;;
+      *)
+        [ -z "$target" ] || die "$USAGE"
+        target=$arg
+        ;;
+    esac
+  done
+  target=${target:-$PWD}
+
+  # The steps, in order.
+  validate_target "$target"
+  ensure_requirements "$confirm" "${REQUIREMENTS[@]}"
+}
+
+# validate_target TARGET: refuse a TARGET that isn't a git repository. git
+# itself may be missing until the Requirements are ensured, so look for .git
+# rather than asking git.
+validate_target() {
+  [ -e "$1/.git" ] || die "$1 is not a git repository"
+}
+
+main "$@"

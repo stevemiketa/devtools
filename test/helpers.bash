@@ -62,7 +62,7 @@ EOF
 # provide them. The system folders stay on PATH for everything else, but
 # through one folder of links to their commands, minus each NAME. Use it for
 # commands the system may have, such as git everywhere and gh on GitHub's
-# Ubuntu runner. Call it before adding anything else to PATH.
+# Ubuntu runner. Call it before appending anything to PATH; prepending is fine.
 hide() {
   local system=$BATS_TEST_TMPDIR/system dir name
   if [ ! -d "$system" ]; then
@@ -81,13 +81,13 @@ hide() {
 # fake_homebrew: put a fake Homebrew first on PATH, laid out like the real
 # one at $BREW_PREFIX (a sandbox folder): `brew` in $BREW_PREFIX/bin, and
 # each installed formula in $BREW_PREFIX/Cellar/FORMULA/VERSION with its
-# commands linked into $BREW_PREFIX/bin. It answers --version, --prefix,
-# --cellar and --caskroom. `brew install FORMULA` and `brew upgrade FORMULA`
-# replace FORMULA in the Cellar with its bottle (see `bottle`), and fail the
-# way the real one does when FORMULA has none.
+# commands linked into $BREW_PREFIX/bin. It answers --version, --prefix and
+# --cellar. `brew install FORMULA` and `brew upgrade FORMULA` replace FORMULA
+# in the Cellar with its bottle (see `bottle`), and fail the way the real one
+# does when FORMULA has none.
 fake_homebrew() {
   BREW_PREFIX=$BATS_TEST_TMPDIR/homebrew
-  mkdir -p "$BREW_PREFIX/Cellar" "$BREW_PREFIX/Caskroom" "$BATS_TEST_TMPDIR/bottles"
+  mkdir -p "$BREW_PREFIX/Cellar" "$BATS_TEST_TMPDIR/bottles"
   fake_in "$BREW_PREFIX/bin" brew '
 prefix=${0%/bin/brew}
 pour() {
@@ -109,7 +109,6 @@ case $1 in
   --version) echo "Homebrew 7.0.21" ;;
   --prefix) echo "$prefix" ;;
   --cellar) echo "$prefix/Cellar" ;;
-  --caskroom) echo "$prefix/Caskroom" ;;
   install | upgrade)
     shift
     for formula in "$@"; do pour "$formula" || exit 1; done
@@ -131,6 +130,16 @@ formula() {
 # a fake running SCRIPT. Call it once per command the formula provides.
 bottle() {
   fake_in "$BATS_TEST_TMPDIR/bottles/$1/$2/bin" "$3" "${4:-}"
+}
+
+# brew_changes: print each recorded brew call that installed or upgraded
+# something, leaving out calls that only asked brew a question.
+brew_changes() {
+  calls brew | while IFS= read -r call; do
+    case $call in
+      "brew install "* | "brew upgrade "*) echo "$call" ;;
+    esac
+  done
 }
 
 # calls NAME: print each recorded call of the fake NAME, one per line, as
