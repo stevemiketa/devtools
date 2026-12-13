@@ -16,9 +16,12 @@ REPO=$(cd "$BATS_TEST_DIRNAME/.." && pwd -P)
 
 # Point HOME at an empty temporary folder and PATH at the fakes folder plus
 # the system folders, so nothing installed on the real machine (Homebrew,
-# nvm, ~/bin, ...) is visible. Runs each test from a temporary folder.
+# nvm, ~/bin, ...) is visible. The login shell is zsh, whatever the
+# developer's own is; a test sets SHELL to try another. Runs each test from a
+# temporary folder.
 setup_sandbox() {
   export HOME="$BATS_TEST_TMPDIR/home"
+  export SHELL=/bin/zsh
   FAKES="$BATS_TEST_TMPDIR/fakes"
   CALLS="$BATS_TEST_TMPDIR/calls"
   mkdir -p "$HOME" "$FAKES" "$CALLS"
@@ -55,6 +58,17 @@ calls() {
   if [ -f "$CALLS/$1" ]; then
     cat "$CALLS/$1"
   fi
+}
+
+# has_line TEXT: the last `run` printed TEXT as one whole line, among others.
+# shellcheck disable=SC2154 # bats' `run` sets lines and output
+has_line() {
+  local line
+  for line in "${lines[@]}"; do
+    [ "$line" = "$1" ] && return 0
+  done
+  printf 'no line "%s" in:\n%s\n' "$1" "$output" >&2
+  return 1
 }
 
 # git_repo DIR: create an empty git repository at DIR, such as a Target repo.

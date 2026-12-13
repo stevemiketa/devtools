@@ -1,0 +1,53 @@
+# shellcheck shell=bash
+# devtools' shell startup Configuration, loaded by bash and zsh.
+#
+# ./install copies this file to ~/.dotfiles/devtools and overwrites it on
+# every run, so edit it in the devtools clone, not there.
+#
+# Safe to load more than once: it never leaves an entry on PATH twice.
+
+# Homebrew: brew on PATH, or else brew where Homebrew's installer puts it, so
+# the next shell picks up a Homebrew the Bootstrap just installed.
+# DEVTOOLS_HOMEBREW_PREFIXES (colon-separated) replaces the places looked in;
+# the tests use it to hide the machine's own Homebrew.
+_devtools_brew=
+if command -v brew >/dev/null 2>&1; then
+  _devtools_brew=brew
+else
+  _devtools_rest=${DEVTOOLS_HOMEBREW_PREFIXES:-/opt/homebrew:/usr/local:/home/linuxbrew/.linuxbrew}:
+  while [ -z "$_devtools_brew" ] && [ -n "$_devtools_rest" ]; do
+    _devtools_dir=${_devtools_rest%%:*}
+    _devtools_rest=${_devtools_rest#*:}
+    if [ -n "$_devtools_dir" ] && [ -x "$_devtools_dir/bin/brew" ]; then
+      _devtools_brew=$_devtools_dir/bin/brew
+    fi
+  done
+fi
+# `brew shellenv` puts Homebrew's folders in front of PATH again whenever
+# they aren't already first; the clean-up below drops the repeats.
+if [ -n "$_devtools_brew" ]; then
+  eval "$("$_devtools_brew" shellenv)"
+fi
+
+# Claude Code's installer puts `claude` in ~/.local/bin.
+if [ -d "$HOME/.local/bin" ]; then
+  PATH="$HOME/.local/bin:$PATH"
+fi
+
+# devtools' Tools come first.
+PATH="$HOME/bin:$PATH"
+
+# Keep only the first of each PATH entry, so loading this file again leaves
+# PATH as it was.
+_devtools_rest=$PATH:
+_devtools_path=
+while [ -n "$_devtools_rest" ]; do
+  _devtools_dir=${_devtools_rest%%:*}
+  _devtools_rest=${_devtools_rest#*:}
+  case ":$_devtools_path:" in
+    *":$_devtools_dir:"*) ;;
+    *) _devtools_path=${_devtools_path:+$_devtools_path:}$_devtools_dir ;;
+  esac
+done
+export PATH="$_devtools_path"
+unset _devtools_brew _devtools_rest _devtools_path _devtools_dir
