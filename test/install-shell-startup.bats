@@ -105,9 +105,7 @@ EOF
 }
 
 @test "for zsh, install creates ~/.zshrc with the marked source line, and never creates a bash startup file" {
-  export SHELL=/bin/zsh
-
-  run -0 "$REPO/install"
+  SHELL=/bin/zsh run -0 "$REPO/install"
 
   [ "$(cat "$HOME/.zshrc")" = 'source "$HOME/.dotfiles/devtools" # added by devtools' ]
   [ ! -e "$HOME/.bash_profile" ]
@@ -116,22 +114,20 @@ EOF
 }
 
 @test "install adds the source line at the end of an existing ~/.zshrc, keeping what's there, and never adds it twice" {
-  export SHELL=/bin/zsh
   printf 'export EDITOR=vi' > "$HOME/.zshrc"
 
-  "$REPO/install"
-  run -0 "$REPO/install"
+  SHELL=/bin/zsh "$REPO/install"
+  SHELL=/bin/zsh run -0 "$REPO/install"
 
   [ "$(cat "$HOME/.zshrc")" = "$(printf '%s\n' 'export EDITOR=vi' 'source "$HOME/.dotfiles/devtools" # added by devtools')" ]
   [ "$output" = "" ]
 }
 
 @test "for bash, only ~/.bash_profile gets the source line when ~/.bashrc exists too" {
-  export SHELL=/bin/bash
   echo '. ~/.bashrc' > "$HOME/.bash_profile"
   echo 'set -o vi' > "$HOME/.bashrc"
 
-  run -0 "$REPO/install"
+  SHELL=/bin/bash run -0 "$REPO/install"
 
   [ "$(cat "$HOME/.bash_profile")" = "$(printf '%s\n' '. ~/.bashrc' 'source "$HOME/.dotfiles/devtools" # added by devtools')" ]
   [ "$(cat "$HOME/.bashrc")" = 'set -o vi' ]
@@ -140,10 +136,9 @@ EOF
 }
 
 @test "for bash, ~/.bashrc gets the source line when it's the only bash startup file" {
-  export SHELL=/bin/bash
   echo 'set -o vi' > "$HOME/.bashrc"
 
-  run -0 "$REPO/install"
+  SHELL=/bin/bash run -0 "$REPO/install"
 
   [ "$(cat "$HOME/.bashrc")" = "$(printf '%s\n' 'set -o vi' 'source "$HOME/.dotfiles/devtools" # added by devtools')" ]
   [ ! -e "$HOME/.bash_profile" ]
@@ -151,29 +146,25 @@ EOF
 }
 
 @test "for bash with neither startup file, install creates ~/.bash_profile on macOS" {
-  export SHELL=/bin/bash
   fake uname 'case $1 in -s|"") echo Darwin ;; esac'
 
-  run -0 "$REPO/install"
+  SHELL=/bin/bash run -0 "$REPO/install"
 
   [ "$(cat "$HOME/.bash_profile")" = 'source "$HOME/.dotfiles/devtools" # added by devtools' ]
   [ ! -e "$HOME/.bashrc" ]
 }
 
 @test "for bash with neither startup file, install creates ~/.bashrc on Linux, so bash still reads ~/.profile" {
-  export SHELL=/bin/bash
   fake uname 'case $1 in -s|"") echo Linux ;; esac'
 
-  run -0 "$REPO/install"
+  SHELL=/bin/bash run -0 "$REPO/install"
 
   [ "$(cat "$HOME/.bashrc")" = 'source "$HOME/.dotfiles/devtools" # added by devtools' ]
   [ ! -e "$HOME/.bash_profile" ]
 }
 
 @test "for a login shell other than bash or zsh, install changes no startup file and says how to load ~/.dotfiles/devtools" {
-  export SHELL=/usr/bin/fish
-
-  run -0 --separate-stderr "$REPO/install"
+  SHELL=/usr/bin/fish run -0 --separate-stderr "$REPO/install"
 
   [ -f "$HOME/.dotfiles/devtools" ]
   [ ! -e "$HOME/.zshrc" ]
