@@ -11,6 +11,7 @@
 bats_require_minimum_version 1.5.0
 
 # The devtools clone under test.
+# shellcheck disable=SC2034 # used by the test files
 REPO=$(cd "$BATS_TEST_DIRNAME/.." && pwd -P)
 
 # Point HOME at an empty temporary folder and PATH at the fakes folder plus
