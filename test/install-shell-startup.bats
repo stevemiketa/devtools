@@ -181,3 +181,41 @@ EOF
   [ ! -e "$HOME/.bashrc" ]
   [ "$stderr" = "install: warning: fish isn't bash or zsh, so no startup file was changed; load $HOME/.dotfiles/devtools from yours" ]
 }
+
+@test "install --uninstall removes ~/.dotfiles/devtools and only the marked source lines, leaving the rest of each startup file" {
+  echo 'export EDITOR=vi' > "$HOME/.zshrc"
+  SHELL=/bin/zsh "$REPO/install"
+  echo 'alias ll="ls -l"' >> "$HOME/.zshrc"
+  echo 'set -o vi' > "$HOME/.bash_profile"
+  SHELL=/bin/bash "$REPO/install"
+  # A source line the user wrote isn't marked, so it isn't devtools'.
+  echo 'source "$HOME/.dotfiles/devtools"' > "$HOME/.bashrc"
+
+  run -0 "$REPO/install" --uninstall
+
+  [ ! -e "$HOME/.dotfiles/devtools" ]
+  [ "$(cat "$HOME/.zshrc")" = "$(printf '%s\n' 'export EDITOR=vi' 'alias ll="ls -l"')" ]
+  [ "$(cat "$HOME/.bash_profile")" = 'set -o vi' ]
+  [ "$(cat "$HOME/.bashrc")" = 'source "$HOME/.dotfiles/devtools"' ]
+  has_line "install: removed $HOME/.dotfiles/devtools"
+  has_line "install: $HOME/.zshrc no longer sources $HOME/.dotfiles/devtools"
+  has_line "install: $HOME/.bash_profile no longer sources $HOME/.dotfiles/devtools"
+}
+
+@test "install and uninstall never touch the other files in ~/.dotfiles" {
+  mkdir -p "$HOME/.dotfiles/.dotfiles"
+  echo 'export LANG=C' > "$HOME/.dotfiles/profile"
+  echo 'alias ll="ls -l"' > "$HOME/.dotfiles/alias"
+  echo 'mkcd() { mkdir -p "$1" && cd "$1"; }' > "$HOME/.dotfiles/function"
+  echo 'inner' > "$HOME/.dotfiles/.dotfiles/profile"
+  others() {
+    (cd "$HOME/.dotfiles" && ls -l profile alias function .dotfiles && cksum profile alias function .dotfiles/profile)
+  }
+  before=$(others)
+
+  "$REPO/install"
+  [ "$(others)" = "$before" ]
+
+  "$REPO/install" --uninstall
+  [ "$(others)" = "$before" ]
+}

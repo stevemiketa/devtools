@@ -1,5 +1,7 @@
 #!/bin/bash
-# Install devtools' Tools into ~/bin, or remove them with --uninstall.
+# Install devtools' Tools into ~/bin, and its shell startup Configuration as
+# ~/.dotfiles/devtools, loaded from the login shell's startup file. Remove
+# them all with --uninstall.
 #
 #   ./install                (or: make install)
 #   ./install --uninstall    (or: make uninstall)
@@ -110,12 +112,48 @@ add_source_line() {
   info "$file now sources $HOME/.dotfiles/devtools"
 }
 
+# Remove the source line from every startup file it could be in, whatever the
+# login shell is now. Everything else in each file is kept as it was.
+remove_source_lines() {
+  local file line newline kept
+  for file in "$HOME/.zshrc" "$HOME/.bash_profile" "$HOME/.bashrc"; do
+    has_source_line "$file" || continue
+    kept=
+    while :; do
+      if IFS= read -r line; then
+        newline=$'\n'
+      elif [ -n "$line" ]; then
+        newline=
+      else
+        break
+      fi
+      [ "$line" = "$SOURCE_LINE" ] || kept+=$line$newline
+    done < "$file"
+    # Write through the path, so a startup file that is a link stays one.
+    printf '%s' "$kept" > "$file"
+    info "$file no longer sources $HOME/.dotfiles/devtools"
+  done
+}
+
+# Remove ~/.dotfiles/devtools, and nothing else in ~/.dotfiles.
+uninstall_startup_file() {
+  local copy=$HOME/.dotfiles/devtools
+  if [ -e "$copy" ]; then
+    rm "$copy"
+    info "removed $copy"
+  fi
+}
+
 case "$*" in
   "")
     install_tools
     install_startup_file
     add_source_line
     ;;
-  --uninstall) uninstall_tools ;;
+  --uninstall)
+    uninstall_tools
+    remove_source_lines
+    uninstall_startup_file
+    ;;
   *) die "usage: ./install [--uninstall]" ;;
 esac

@@ -49,7 +49,7 @@ setup() { setup_sandbox; }
   run -0 "$REPO/install" --uninstall
 
   [ ! -L "$HOME/bin/bootstrap" ]
-  [ "$output" = "install: removed $HOME/bin/bootstrap" ]
+  has_line "install: removed $HOME/bin/bootstrap"
   [ "$(ls "$HOME/bin")" = "$(printf 'mine\nother-bootstrap')" ]
 }
 
