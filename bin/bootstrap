@@ -1,0 +1,19 @@
+#!/bin/bash
+# bootstrap: prepare a Target repo for agent-assisted work.
+# Placeholder until the Bootstrap is built (stevemiketa/devtools#5).
+set -euo pipefail
+
+# Follow this Tool's ~/bin link back to the clone, then load the shared modules.
+self=${BASH_SOURCE[0]}
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+DEVTOOLS_ROOT=$(cd "$(dirname "$self")/.." && pwd -P)
+# shellcheck source=lib/messages.sh
+. "$DEVTOOLS_ROOT/lib/messages.sh"
+
+die "not implemented yet"
