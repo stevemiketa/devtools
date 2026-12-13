@@ -15,10 +15,10 @@ setup() { setup_sandbox; }
 @test "a Tool run through its ~/bin link finds the shared modules in the clone" {
   "$REPO/install"
 
-  # The placeholder Bootstrap reports through the shared messages module.
+  # The Bootstrap refuses this folder through the shared messages module.
   run -1 "$HOME/bin/bootstrap"
 
-  [ "$output" = "bootstrap: not implemented yet" ]
+  [ "$output" = "bootstrap: $BATS_TEST_TMPDIR is not a git repository" ]
 }
 
 @test "install leaves a ~/bin entry with a Tool's name alone, with a warning naming it" {
