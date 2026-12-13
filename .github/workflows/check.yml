@@ -18,8 +18,9 @@ jobs:
       - name: Install shellcheck and bats-core (macOS)
         if: runner.os == 'macOS'
         run: brew install shellcheck bats-core
-      - name: Install shellcheck and bats-core (Linux)
+      # zsh too, so the shell startup tests run in zsh instead of skipping.
+      - name: Install shellcheck, bats-core and zsh (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y shellcheck bats
+        run: sudo apt-get update && sudo apt-get install -y shellcheck bats zsh
 
       - run: make check

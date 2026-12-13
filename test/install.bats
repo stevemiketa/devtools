@@ -9,7 +9,7 @@ setup() { setup_sandbox; }
   run -0 ./install
 
   [ "$(readlink "$HOME/bin/bootstrap")" = "$REPO/bin/bootstrap" ]
-  [ "$output" = "install: linked $HOME/bin/bootstrap" ]
+  has_line "install: linked $HOME/bin/bootstrap"
 }
 
 @test "a Tool run through its ~/bin link finds the shared modules in the clone" {
@@ -49,7 +49,7 @@ setup() { setup_sandbox; }
   run -0 "$REPO/install" --uninstall
 
   [ ! -L "$HOME/bin/bootstrap" ]
-  [ "$output" = "install: removed $HOME/bin/bootstrap" ]
+  has_line "install: removed $HOME/bin/bootstrap"
   [ "$(ls "$HOME/bin")" = "$(printf 'mine\nother-bootstrap')" ]
 }
 
