@@ -16,9 +16,12 @@ REPO=$(cd "$BATS_TEST_DIRNAME/.." && pwd -P)
 
 # Point HOME at an empty temporary folder and PATH at the fakes folder plus
 # the system folders, so nothing installed on the real machine (Homebrew,
-# nvm, ~/bin, ...) is visible. Runs each test from a temporary folder.
+# nvm, ~/bin, ...) is visible. The login shell is zsh, whatever the
+# developer's own is; a test sets SHELL to try another. Runs each test from a
+# temporary folder.
 setup_sandbox() {
   export HOME="$BATS_TEST_TMPDIR/home"
+  export SHELL=/bin/zsh
   FAKES="$BATS_TEST_TMPDIR/fakes"
   CALLS="$BATS_TEST_TMPDIR/calls"
   mkdir -p "$HOME" "$FAKES" "$CALLS"

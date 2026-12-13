@@ -40,8 +40,6 @@ EOF
 }
 
 @test "install copies the repo's startup file to ~/.dotfiles/devtools, creating ~/.dotfiles, and says so" {
-  export SHELL=/bin/zsh
-
   run -0 "$REPO/install"
 
   cmp "$REPO/config/devtools" "$HOME/.dotfiles/devtools"
@@ -49,7 +47,6 @@ EOF
 }
 
 @test "re-running install overwrites an edited ~/.dotfiles/devtools with the repo's version, and says it was updated" {
-  export SHELL=/bin/zsh
   "$REPO/install"
   echo 'export EDITED=1' >> "$HOME/.dotfiles/devtools"
 
@@ -60,7 +57,7 @@ EOF
 }
 
 @test "the startup file puts ~/bin first on PATH, once, in bash" {
-  SHELL=/bin/bash "$REPO/install"
+  "$REPO/install"
 
   run -0 path_after_sourcing_twice bash
 
@@ -68,7 +65,7 @@ EOF
 }
 
 @test "the startup file adds ~/.local/bin, where Claude Code installs, once it exists" {
-  SHELL=/bin/bash "$REPO/install"
+  "$REPO/install"
   mkdir -p "$HOME/.local/bin"
 
   run -0 path_after_sourcing_twice bash
@@ -77,7 +74,7 @@ EOF
 }
 
 @test "the startup file loads brew shellenv when brew is on PATH, without adding Homebrew to PATH twice" {
-  SHELL=/bin/bash "$REPO/install"
+  "$REPO/install"
   fake_brew /opt/homebrew
 
   run -0 path_after_sourcing_twice bash
@@ -86,7 +83,7 @@ EOF
 }
 
 @test "the startup file finds brew where Homebrew's installer puts it, so the next shell picks up a Homebrew the Bootstrap just installed" {
-  SHELL=/bin/bash "$REPO/install"
+  "$REPO/install"
   fake_brew "$HOMEBREW"
   mkdir -p "$HOMEBREW/bin"
   mv "$FAKES/brew" "$HOMEBREW/bin/brew"
@@ -98,11 +95,89 @@ EOF
 
 @test "the startup file works the same in zsh, and sourcing it twice leaves each PATH entry once" {
   command -v zsh >/dev/null || skip "zsh is not installed"
-  SHELL=/bin/zsh "$REPO/install"
+  "$REPO/install"
   mkdir -p "$HOME/.local/bin"
   fake_brew /opt/homebrew
 
   run -0 path_after_sourcing_twice zsh
 
   [ "$output" = "$HOME/bin:$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:$FAKES:/usr/bin:/bin:/usr/sbin:/sbin" ]
+}
+
+@test "for zsh, install creates ~/.zshrc with the marked source line, and never creates a bash startup file" {
+  export SHELL=/bin/zsh
+
+  run -0 "$REPO/install"
+
+  [ "$(cat "$HOME/.zshrc")" = 'source "$HOME/.dotfiles/devtools" # added by devtools' ]
+  [ ! -e "$HOME/.bash_profile" ]
+  [ ! -e "$HOME/.bashrc" ]
+  has_line "install: $HOME/.zshrc now sources $HOME/.dotfiles/devtools"
+}
+
+@test "install adds the source line at the end of an existing ~/.zshrc, keeping what's there, and never adds it twice" {
+  export SHELL=/bin/zsh
+  printf 'export EDITOR=vi' > "$HOME/.zshrc"
+
+  "$REPO/install"
+  run -0 "$REPO/install"
+
+  [ "$(cat "$HOME/.zshrc")" = "$(printf '%s\n' 'export EDITOR=vi' 'source "$HOME/.dotfiles/devtools" # added by devtools')" ]
+  [ "$output" = "" ]
+}
+
+@test "for bash, only ~/.bash_profile gets the source line when ~/.bashrc exists too" {
+  export SHELL=/bin/bash
+  echo '. ~/.bashrc' > "$HOME/.bash_profile"
+  echo 'set -o vi' > "$HOME/.bashrc"
+
+  run -0 "$REPO/install"
+
+  [ "$(cat "$HOME/.bash_profile")" = "$(printf '%s\n' '. ~/.bashrc' 'source "$HOME/.dotfiles/devtools" # added by devtools')" ]
+  [ "$(cat "$HOME/.bashrc")" = 'set -o vi' ]
+  [ ! -e "$HOME/.zshrc" ]
+  has_line "install: $HOME/.bash_profile now sources $HOME/.dotfiles/devtools"
+}
+
+@test "for bash, ~/.bashrc gets the source line when it's the only bash startup file" {
+  export SHELL=/bin/bash
+  echo 'set -o vi' > "$HOME/.bashrc"
+
+  run -0 "$REPO/install"
+
+  [ "$(cat "$HOME/.bashrc")" = "$(printf '%s\n' 'set -o vi' 'source "$HOME/.dotfiles/devtools" # added by devtools')" ]
+  [ ! -e "$HOME/.bash_profile" ]
+  has_line "install: $HOME/.bashrc now sources $HOME/.dotfiles/devtools"
+}
+
+@test "for bash with neither startup file, install creates ~/.bash_profile on macOS" {
+  export SHELL=/bin/bash
+  fake uname 'case $1 in -s|"") echo Darwin ;; esac'
+
+  run -0 "$REPO/install"
+
+  [ "$(cat "$HOME/.bash_profile")" = 'source "$HOME/.dotfiles/devtools" # added by devtools' ]
+  [ ! -e "$HOME/.bashrc" ]
+}
+
+@test "for bash with neither startup file, install creates ~/.bashrc on Linux, so bash still reads ~/.profile" {
+  export SHELL=/bin/bash
+  fake uname 'case $1 in -s|"") echo Linux ;; esac'
+
+  run -0 "$REPO/install"
+
+  [ "$(cat "$HOME/.bashrc")" = 'source "$HOME/.dotfiles/devtools" # added by devtools' ]
+  [ ! -e "$HOME/.bash_profile" ]
+}
+
+@test "for a login shell other than bash or zsh, install changes no startup file and says how to load ~/.dotfiles/devtools" {
+  export SHELL=/usr/bin/fish
+
+  run -0 --separate-stderr "$REPO/install"
+
+  [ -f "$HOME/.dotfiles/devtools" ]
+  [ ! -e "$HOME/.zshrc" ]
+  [ ! -e "$HOME/.bash_profile" ]
+  [ ! -e "$HOME/.bashrc" ]
+  [ "$stderr" = "install: warning: fish isn't bash or zsh, so no startup file was changed; load $HOME/.dotfiles/devtools from yours" ]
 }
