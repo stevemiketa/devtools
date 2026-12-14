@@ -68,6 +68,20 @@ install_claude_code() {
   die "installing Claude Code isn't supported yet. Install it with 'curl -fsSL https://claude.ai/install.sh | bash', then run ${0##*/} again."
 }
 
+requirement_shellcheck() {
+  req_label=shellcheck
+  req_commands=shellcheck
+  req_version='^version: ([0-9]+(\.[0-9]+)*)'
+  req_formula=shellcheck
+}
+
+requirement_bats_core() {
+  req_label=bats-core
+  req_commands=bats
+  req_version='^Bats ([0-9]+(\.[0-9]+)*)'
+  req_formula=bats-core
+}
+
 # Ensuring Requirements --------------------------------------------------------
 
 # ensure_requirements --ask|--yes REQUIREMENT...
