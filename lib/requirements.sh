@@ -19,7 +19,12 @@
 #   req_version   a regex for the version in that command's `--version`
 #                 output, tried on each line; its first group is the version
 #   req_formula   the Homebrew formula that installs it, with `brew install`
-#   req_install   or instead, a function that installs it
+#   req_install   or instead, a function that installs it, and puts its
+#                 commands on PATH
+#   req_installable  optionally, a function that stops the Tool, through
+#                 die, when req_install can't work on this machine. It runs
+#                 when the Requirement is missing, before asking to install
+#                 anything.
 #
 # A too-old Requirement is upgraded the same way whatever it is, so no
 # definition says how: with `brew upgrade` when Homebrew installed the copy
@@ -30,10 +35,91 @@ requirement_homebrew() {
   req_commands=brew
   req_version='^Homebrew ([0-9]+(\.[0-9]+)*)'
   req_install=install_homebrew
+  req_installable=homebrew_installable
 }
 
+# homebrew_installable: stop unless install_homebrew can install Homebrew
+# here: on a Mac with Apple Silicon, since Homebrew's installer refuses Intel
+# Macs, or on Linux with apt-get or dnf for its prerequisites.
+homebrew_installable() {
+  local os supported="${0##*/} installs Homebrew only on macOS, and on Linux with apt-get or dnf."
+  os=$(uname -s)
+  case $os in
+    Darwin)
+      [ "$(uname -m)" != arm64 ] || return 0
+      # Under Rosetta, Apple Silicon reports itself as Intel, and so would
+      # Homebrew's installer.
+      if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ]; then
+        die "Homebrew is missing, and this shell runs under Rosetta, where Homebrew's installer takes this Mac for an Intel Mac and refuses it. Run ${0##*/} again from a native arm64 terminal."
+      fi
+      die "Homebrew is missing, and it can no longer be installed on Intel Macs: its installer supports only Apple Silicon."
+      ;;
+    Linux)
+      command -v apt-get >/dev/null || command -v dnf >/dev/null ||
+        die "Homebrew is missing, and installing it on a Linux distro without apt-get or dnf is unsupported. $supported"
+      ;;
+    *) die "Homebrew is missing, and installing it on $os is unsupported. $supported" ;;
+  esac
+}
+
+# install_homebrew: install Homebrew with its official installer, then put
+# brew on this run's PATH.
 install_homebrew() {
-  die "installing Homebrew isn't supported yet. Install it from https://brew.sh, then run ${0##*/} again."
+  # Unattended, the installer only tries sudo without a password, and
+  # without sudo it skips the Command Line Tools. So ask for it once, here.
+  sudo -v || die "installing Homebrew needs sudo"
+  if [ "$(uname -s)" = Linux ]; then
+    install_homebrew_prerequisites
+  fi
+  run_installer Homebrew https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh NONINTERACTIVE=1
+  put_homebrew_on_path
+}
+
+# install_homebrew_prerequisites: on Linux, install what Homebrew's installer
+# needs with the distro's package manager. Homebrew's docs leave git out of
+# dnf's list, but its installer stops without it.
+install_homebrew_prerequisites() {
+  if command -v apt-get >/dev/null; then
+    info "installing Homebrew's prerequisites with apt-get"
+    sudo apt-get update || die "sudo apt-get update failed"
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential procps curl file git ||
+      die "sudo apt-get install failed"
+  else
+    info "installing Homebrew's prerequisites with dnf"
+    sudo dnf -y group install development-tools || die "sudo dnf group install failed"
+    sudo dnf -y install procps-ng curl file git || die "sudo dnf install failed"
+  fi
+}
+
+# put_homebrew_on_path: load `brew shellenv` from where Homebrew's installer
+# puts brew on this platform, which isn't on PATH yet.
+# DEVTOOLS_HOMEBREW_PREFIXES (colon-separated) replaces the places looked in,
+# as in config/devtools; the tests use it to hide the machine's own Homebrew.
+put_homebrew_on_path() {
+  local rest prefix
+  case $(uname -s) in
+    Darwin) rest=/opt/homebrew ;;
+    *) rest=/home/linuxbrew/.linuxbrew ;;
+  esac
+  rest=${DEVTOOLS_HOMEBREW_PREFIXES:-$rest}:
+  while [ -n "$rest" ]; do
+    prefix=${rest%%:*}
+    rest=${rest#*:}
+    if [ -n "$prefix" ] && [ -x "$prefix/bin/brew" ]; then
+      eval "$("$prefix/bin/brew" shellenv bash)"
+      return 0
+    fi
+  done
+}
+
+# run_installer LABEL URL [NAME=VALUE...]: download the installer script at
+# URL, then run it with bash, with NAME=VALUE... in its environment.
+# Downloading it whole first means a broken download never runs.
+run_installer() {
+  local label=$1 url=$2 script
+  shift 2
+  script=$(curl -fsSL "$url") || die "couldn't download $label's installer from $url"
+  env "$@" /bin/bash -c "$script" || die "$label's installer failed"
 }
 
 requirement_git() {
@@ -64,8 +150,13 @@ requirement_claude_code() {
   req_install=install_claude_code
 }
 
+# install_claude_code: install Claude Code with its official installer, the
+# same on macOS and Linux, then put claude on this run's PATH. The installer
+# refuses to run under sudo.
 install_claude_code() {
-  die "installing Claude Code isn't supported yet. Install it with 'curl -fsSL https://claude.ai/install.sh | bash', then run ${0##*/} again."
+  run_installer 'Claude Code' https://claude.ai/install.sh
+  # It puts claude in ~/.local/bin, but leaves PATH alone.
+  PATH=$HOME/.local/bin:$PATH
 }
 
 requirement_shellcheck() {
@@ -91,7 +182,8 @@ requirement_bats_core() {
 # continue (--ask) or don't ask (--yes). Then install the missing ones and
 # upgrade the too-old ones with `brew upgrade`, in order.
 #
-# Stops the Tool, through die, when the user declines, or when a too-old
+# Stops the Tool, through die, when the user declines, when a missing
+# Requirement can't be installed on this machine, or when a too-old
 # Requirement wasn't installed by Homebrew.
 ensure_requirements() {
   local confirm=$1 requirement missing="" too_old="" plan="" step action formula
@@ -100,6 +192,7 @@ ensure_requirements() {
     check_requirement "$requirement"
     case $req_state in
       missing)
+        [ -z "$req_installable" ] || "$req_installable"
         missing="$missing${missing:+, }$(describe_requirement)"
         plan="$plan install:$requirement"
         ;;
@@ -191,7 +284,7 @@ check_requirement() {
   req_name=${1%%>=*}
   req_minimum=
   case $1 in *'>='*) req_minimum=${1#*>=} ;; esac
-  req_formula="" req_install=""
+  req_formula="" req_install="" req_installable=""
   "requirement_${req_name//-/_}"
 
   req_state=missing req_path="" req_found=""

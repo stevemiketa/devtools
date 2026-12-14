@@ -110,6 +110,9 @@ work() {
 
 @test "check ensures Homebrew too, since it installs the other Requirements" {
   hide brew
+  # Whether Homebrew can be installed depends on the machine, so pin one
+  # where it can.
+  fake uname 'case $1 in -s) echo Darwin ;; -m) echo arm64 ;; esac'
 
   run -1 check <<<n
 
@@ -124,5 +127,5 @@ work() {
   run -1 check --bogus
 
   [ "$output" = "check: usage: ./check [--yes]" ]
-  [ -z "$(ls "$CALLS")" ]
+  [ -z "$(calls)" ]
 }

@@ -13,6 +13,37 @@ setup() { setup_sandbox; }
   [ "$(calls brew)" = "$(printf 'brew install gh\nbrew upgrade node')" ]
 }
 
+@test "calls of several fakes, or of every fake, are listed in the order they were made" {
+  fake sudo
+  fake curl
+  fake uname
+
+  sudo -v
+  uname -s
+  curl -fsSL https://example.com/install.sh
+  sudo apt-get update
+
+  [ "$(calls sudo curl)" = "$(printf '%s\n' \
+    "sudo -v" \
+    "curl -fsSL https://example.com/install.sh" \
+    "sudo apt-get update")" ]
+  [ "$(calls)" = "$(printf '%s\n' \
+    "sudo -v" \
+    "uname -s" \
+    "curl -fsSL https://example.com/install.sh" \
+    "sudo apt-get update")" ]
+}
+
+@test "forget_calls forgets every call recorded so far" {
+  fake brew
+  brew install gh
+
+  forget_calls
+  brew install node
+
+  [ "$(calls)" = "brew install node" ]
+}
+
 @test "a fake returns scripted output, chosen by its arguments, in place of the real command" {
   fake uname 'case $1 in -s) echo Linux ;; -m) echo aarch64 ;; esac'
 
@@ -83,6 +114,37 @@ setup() { setup_sandbox; }
 
   [ "$(node --version)" = "v22.21.0" ]
   [ ! -e "$BREW_PREFIX/Cellar/node@22/22.10.0" ]
+}
+
+@test "a fake curl downloads what is served at a URL, and fails like the real one on any other URL" {
+  serve https://example.com/install.sh 'echo installed'
+
+  run -0 curl -fsSL https://example.com/install.sh
+  [ "$output" = "echo installed" ]
+
+  run -22 curl -fsSL https://example.com/missing.sh
+  [ "$output" = "curl: (22) The requested URL returned error: 404" ]
+}
+
+@test "Homebrew's fake official installer installs the fake Homebrew at its prefix without putting it on PATH, and records how it ran" {
+  homebrew_installer
+
+  NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+
+  [ -z "$(command -v brew)" ]
+  [ "$("$BREW_PREFIX/bin/brew" --version)" = "Homebrew 7.0.21" ]
+  [ "$(calls homebrew-installer)" = "homebrew-installer NONINTERACTIVE=1" ]
+}
+
+@test "a fake Homebrew's shellenv puts it first on PATH, like the real one's" {
+  homebrew_installer
+  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+
+  eval "$("$BREW_PREFIX/bin/brew" shellenv bash)"
+
+  [ "$(command -v brew)" = "$BREW_PREFIX/bin/brew" ]
+  [ "$HOMEBREW_PREFIX" = "$BREW_PREFIX" ]
+  [ "$PATH" = "$BREW_PREFIX/bin:$BREW_PREFIX/sbin:$FAKES:/usr/bin:/bin:/usr/sbin:/sbin" ]
 }
 
 @test "a fake Homebrew fails to install a formula that has no bottle" {

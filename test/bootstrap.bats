@@ -7,7 +7,9 @@ load helpers.bash
 setup() {
   setup_sandbox
   # Every Requirement starts missing, even where the system has its own copy.
-  hide brew git node npx gh claude
+  # Installers, package managers and the machine's own platform are only
+  # what a test fakes, so nothing ever runs against the real machine.
+  hide brew git node npx gh claude sudo curl apt-get dnf sysctl
   # mattpocock/skills publishes two skills, and the Skill store already holds
   # both, so there are no skills to Install unless a test says otherwise.
   in_store mattpocock/skills grill-me tdd
@@ -29,19 +31,24 @@ has_gh() {
   formula gh 2.95.0 gh 'echo "gh version 2.95.0 (2026-06-17)"; echo "https://github.com/cli/cli/releases/tag/v2.95.0"'
 }
 # has_claude [SCRIPT]: Claude Code, in ~/.local/bin, where its official
-# installer puts it. Anything but --version starts a session, which the fake
-# records (see `sessions`) before running SCRIPT, the session's outcome. A
-# session succeeds by default.
+# installer puts it (see fake_claude).
 has_claude() {
+  fake_claude "$HOME/.local/bin" "${1:-}"
+  PATH=$HOME/.local/bin:$PATH
+}
+
+# fake_claude DIR [SCRIPT]: a fake claude in DIR. Anything but --version
+# starts a session, which the fake records (see `sessions`) before running
+# SCRIPT, the session's outcome. A session succeeds by default.
+fake_claude() {
   local log
-  printf -v log %q "$CALLS/claude-sessions"
-  fake_in "$HOME/.local/bin" claude '
+  printf -v log %q "$BATS_TEST_TMPDIR/claude-sessions"
+  fake_in "$1" claude '
 case $1 in
   --version) echo "2.1.311 (Claude Code)"; exit ;;
 esac
 printf "in %s: claude%s\n" "$(pwd -P)" "$(printf " %q" "$@")" >> '"$log"'
-'"${1:-}"
-  PATH=$HOME/.local/bin:$PATH
+'"${2:-}"
 }
 
 # sessions: print each Claude Code session the Bootstrap started, one per
@@ -49,9 +56,22 @@ printf "in %s: claude%s\n" "$(pwd -P)" "$(printf " %q" "$@")" >> '"$log"'
 # directory (with symlinks resolved) and each ARG is quoted as the shell
 # would need it.
 sessions() {
-  if [ -f "$CALLS/claude-sessions" ]; then
-    cat "$CALLS/claude-sessions"
+  if [ -f "$BATS_TEST_TMPDIR/claude-sessions" ]; then
+    cat "$BATS_TEST_TMPDIR/claude-sessions"
   fi
+}
+
+# claude_installer: serve Claude Code's official installer for a fake curl
+# (see `serve`). Run with bash, it installs claude (see fake_claude) in
+# ~/.local/bin but leaves PATH alone, like the real one. Each run is
+# recorded as a call of claude-installer (see `calls`).
+claude_installer() {
+  local download=$BATS_TEST_TMPDIR/claude-download
+  fake_claude "$download"
+  serve https://claude.ai/install.sh "
+printf '%s\n' claude-installer >> '$CALLS'
+mkdir -p \"\$HOME/.local/bin\"
+mv '$download/claude' \"\$HOME/.local/bin/claude\""
 }
 
 # node_from_nvm VERSION: Node at VERSION, installed by nvm rather than
@@ -64,12 +84,37 @@ node_from_nvm() {
 }
 
 # Bottles for the fake Homebrew to install.
+git_bottle() { bottle git 2.54.0 git 'echo "git version 2.54.0"'; }
 node_bottle() {
   bottle node 26.4.0 node 'echo v26.4.0'
   bottle node 26.4.0 npx "$(npx_runs_skills)"
 }
 gh_bottle() {
   bottle gh 2.95.0 gh 'echo "gh version 2.95.0 (2026-06-17)"; echo "https://github.com/cli/cli/releases/tag/v2.95.0"'
+}
+
+# The machine, as `uname -s` and `uname -m` report it. Only installing
+# Homebrew asks.
+on_apple_silicon() { fake uname 'case $1 in -s) echo Darwin ;; -m) echo arm64 ;; esac'; }
+on_linux() { fake uname 'case $1 in -s) echo Linux ;; -m) echo x86_64 ;; esac'; }
+# `sysctl -n sysctl.proc_translated` prints 1 in a process that Rosetta
+# translates, and 0 in a native one.
+on_intel_mac() {
+  fake uname 'case $1 in -s) echo Darwin ;; -m) echo x86_64 ;; esac'
+  fake sysctl '[ "$2" = sysctl.proc_translated ] && echo 0'
+}
+# Under Rosetta, an Apple Silicon Mac's uname reports an Intel one.
+on_apple_silicon_under_rosetta() {
+  fake uname 'case $1 in -s) echo Darwin ;; -m) echo x86_64 ;; esac'
+  fake sysctl '[ "$2" = sysctl.proc_translated ] && echo 1'
+}
+
+# installs_the_rest_with_homebrew: bottles for every Requirement except
+# Homebrew and Claude Code, which their own installers install.
+installs_the_rest_with_homebrew() {
+  git_bottle
+  node_bottle
+  gh_bottle
 }
 
 # requirements_present: all of the Bootstrap's Requirements are present.
@@ -88,7 +133,7 @@ requirements_present() {
   run -1 bootstrap plain
 
   [ "$output" = "bootstrap: plain is not a git repository" ]
-  [ -z "$(ls "$CALLS")" ]
+  [ -z "$(calls)" ]
 }
 
 @test "with no argument, bootstrap targets the current directory" {
@@ -123,7 +168,7 @@ requirements_present() {
   run -1 bootstrap repo repo
   [ "$output" = "bootstrap: usage: bootstrap [TARGET] [--yes]" ]
 
-  [ -z "$(ls "$CALLS")" ]
+  [ -z "$(calls)" ]
 }
 
 @test "the missing Requirements are listed together and the user is asked once; declining installs nothing" {
@@ -187,7 +232,7 @@ requirements_present() {
     "bootstrap: brew install gh failed")" ]
 
   gh_bottle
-  rm "$CALLS/brew"
+  forget_calls
 
   run -0 bootstrap repo --yes
 
@@ -210,27 +255,226 @@ requirements_present() {
   [ "$(brew_changes)" = "brew install git" ]
 }
 
-@test "missing Homebrew stops the run, because installing it isn't supported yet" {
-  fake git 'echo "git version 2.54.0 (Apple Git-157)"'
-  fake node 'echo v26.4.0'
-  fake npx 'echo 11.17.0'
-  fake gh 'echo "gh version 2.95.0 (2026-06-17)"'
+@test "on a Mac without Homebrew, Homebrew's official installer runs unattended after sudo -v, and brew installs the rest in the same run" {
+  on_apple_silicon
+  fake sudo
+  homebrew_installer
+  installs_the_rest_with_homebrew
+  has_claude
+  git_repo repo
+
+  run -0 bootstrap repo --yes
+
+  [ "$(calls sudo curl homebrew-installer)" = "$(printf '%s\n' \
+    "sudo -v" \
+    "curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh" \
+    "homebrew-installer NONINTERACTIVE=1")" ]
+  [ "$(brew_changes)" = "$(printf '%s\n' "brew install git" "brew install node" "brew install gh")" ]
+}
+
+@test "on Debian or Ubuntu without Homebrew, sudo apt-get installs Homebrew's prerequisites, then Homebrew's installer runs" {
+  on_linux
+  fake apt-get
+  fake sudo
+  homebrew_installer
+  installs_the_rest_with_homebrew
+  has_claude
+  git_repo repo
+
+  run -0 bootstrap repo --yes
+
+  [ "$(calls sudo curl homebrew-installer)" = "$(printf '%s\n' \
+    "sudo -v" \
+    "sudo apt-get update" \
+    "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential procps curl file git" \
+    "curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh" \
+    "homebrew-installer NONINTERACTIVE=1")" ]
+  [ "$(brew_changes)" = "$(printf '%s\n' "brew install git" "brew install node" "brew install gh")" ]
+}
+
+@test "on Fedora or RHEL without Homebrew, sudo dnf installs Homebrew's prerequisites, git included, then Homebrew's installer runs" {
+  on_linux
+  fake dnf
+  fake sudo
+  homebrew_installer
+  installs_the_rest_with_homebrew
+  has_claude
+  git_repo repo
+
+  run -0 bootstrap repo --yes
+
+  [ "$(calls sudo curl homebrew-installer)" = "$(printf '%s\n' \
+    "sudo -v" \
+    "sudo dnf -y group install development-tools" \
+    "sudo dnf -y install procps-ng curl file git" \
+    "curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh" \
+    "homebrew-installer NONINTERACTIVE=1")" ]
+  [ "$(brew_changes)" = "$(printf '%s\n' "brew install git" "brew install node" "brew install gh")" ]
+}
+
+@test "without Homebrew, an unsupported operating system stops the run before asking or installing anything" {
+  fake uname 'case $1 in -s) echo FreeBSD ;; -m) echo amd64 ;; esac'
+  fake sudo
+  homebrew_installer
+  git_repo repo
+
+  run -1 bootstrap repo <<<y
+
+  [ "$output" = "bootstrap: Homebrew is missing, and installing it on FreeBSD is unsupported. bootstrap installs Homebrew only on macOS, and on Linux with apt-get or dnf." ]
+  [ "$(calls sudo curl homebrew-installer)" = "" ]
+}
+
+@test "without Homebrew, a Linux distro with neither apt-get nor dnf is unsupported, and the run stops before asking or installing anything" {
+  on_linux
+  fake sudo
+  homebrew_installer
+  git_repo repo
+
+  run -1 bootstrap repo <<<y
+
+  [ "$output" = "bootstrap: Homebrew is missing, and installing it on a Linux distro without apt-get or dnf is unsupported. bootstrap installs Homebrew only on macOS, and on Linux with apt-get or dnf." ]
+  [ "$(calls sudo curl homebrew-installer)" = "" ]
+}
+
+@test "an Intel Mac without Homebrew stops the run before asking or installing anything, as Homebrew can no longer be installed there" {
+  on_intel_mac
+  fake sudo
+  homebrew_installer
+  git_repo repo
+
+  run -1 bootstrap repo <<<y
+
+  [ "$output" = "bootstrap: Homebrew is missing, and it can no longer be installed on Intel Macs: its installer supports only Apple Silicon." ]
+  [ "$(calls sudo curl homebrew-installer)" = "" ]
+}
+
+@test "an Intel Mac with Homebrew stays supported, and installs missing Requirements through it as usual" {
+  on_intel_mac
+  fake_homebrew
+  has_git
+  has_node
+  gh_bottle
+  has_claude
+  git_repo repo
+
+  run -0 bootstrap repo --yes
+
+  [ "$(brew_changes)" = "brew install gh" ]
+}
+
+@test "on Apple Silicon in a shell that Rosetta translates, a missing Homebrew stops the run before asking, saying to run again from a native arm64 terminal" {
+  on_apple_silicon_under_rosetta
+  fake sudo
+  homebrew_installer
+  git_repo repo
+
+  run -1 bootstrap repo <<<y
+
+  [ "$output" = "bootstrap: Homebrew is missing, and this shell runs under Rosetta, where Homebrew's installer takes this Mac for an Intel Mac and refuses it. Run bootstrap again from a native arm64 terminal." ]
+  [ "$(calls sudo curl homebrew-installer)" = "" ]
+}
+
+@test "on a Mac, missing Claude Code is installed with its official installer, and claude is found later in the same run" {
+  on_apple_silicon
+  fake_homebrew
+  has_git
+  has_node
+  has_gh
+  claude_installer
+  git_repo repo
+
+  run -0 bootstrap repo --yes
+
+  [ "$(calls curl claude-installer claude)" = "$(printf '%s\n' \
+    "curl -fsSL https://claude.ai/install.sh" \
+    "claude-installer" \
+    "claude --version" \
+    "claude /setup-matt-pocock-skills")" ]
+  [ "$(brew_changes)" = "" ]
+}
+
+@test "on Linux, missing Claude Code is installed with its official installer too, and claude is found later in the same run" {
+  on_linux
+  fake apt-get
+  fake_homebrew
+  has_git
+  has_node
+  has_gh
+  claude_installer
+  git_repo repo
+
+  run -0 bootstrap repo --yes
+
+  [ "$(calls curl claude-installer claude)" = "$(printf '%s\n' \
+    "curl -fsSL https://claude.ai/install.sh" \
+    "claude-installer" \
+    "claude --version" \
+    "claude /setup-matt-pocock-skills")" ]
+  [ "$(brew_changes)" = "" ]
+}
+
+@test "on a fresh Mac, one confirmation installs Homebrew, then the rest, then Claude Code, and gh is never logged in" {
+  on_apple_silicon
+  fake sudo
+  homebrew_installer
+  installs_the_rest_with_homebrew
+  claude_installer
+  git_repo repo
+
+  run -0 bootstrap repo <<<y
+
+  [ "$output" = "$(printf '%s\n' \
+    "bootstrap: missing Requirements to install: Homebrew, git, Node 22.20 or later, gh, Claude Code" \
+    "bootstrap: continue? [y/N] y" \
+    "bootstrap: installing Homebrew" \
+    "bootstrap: installing git" \
+    "bootstrap: installing Node" \
+    "bootstrap: installing gh" \
+    "bootstrap: installing Claude Code")" ]
+  [ "$(calls gh)" = "gh --version" ]
+}
+
+@test "on a fresh Linux machine, declining the one confirmation runs no installer and no package manager" {
+  on_linux
+  fake apt-get
+  fake sudo
+  homebrew_installer
+  claude_installer
+  git_repo repo
+
+  run -1 bootstrap repo <<<n
+
+  [ "$output" = "$(printf '%s\n' \
+    "bootstrap: missing Requirements to install: Homebrew, git, Node 22.20 or later, gh, Claude Code" \
+    "bootstrap: continue? [y/N] n" \
+    "bootstrap: stopped without installing anything")" ]
+  [ "$(calls sudo curl)" = "" ]
+}
+
+@test "when sudo -v fails, the run stops before any package manager or Homebrew's installer runs" {
+  on_linux
+  fake apt-get
+  fake sudo '[ "$1" = -v ] && { echo "sudo: 3 incorrect password attempts" >&2; exit 1; }'
+  homebrew_installer
   has_claude
   git_repo repo
 
   run -1 bootstrap repo --yes
 
   [ "$output" = "$(printf '%s\n' \
-    "bootstrap: missing Requirements to install: Homebrew" \
+    "bootstrap: missing Requirements to install: Homebrew, git, Node 22.20 or later, gh" \
     "bootstrap: installing Homebrew" \
-    "bootstrap: installing Homebrew isn't supported yet. Install it from https://brew.sh, then run bootstrap again.")" ]
+    "sudo: 3 incorrect password attempts" \
+    "bootstrap: installing Homebrew needs sudo")" ]
+  [ "$(calls sudo curl homebrew-installer)" = "sudo -v" ]
 }
 
-@test "missing Claude Code stops the run, because installing it isn't supported yet" {
+@test "an official installer that can't be downloaded stops the run with a clear message" {
   fake_homebrew
   has_git
   has_node
   has_gh
+  fake curl 'echo "curl: (6) Could not resolve host: claude.ai" >&2; exit 6'
   git_repo repo
 
   run -1 bootstrap repo --yes
@@ -238,8 +482,25 @@ requirements_present() {
   [ "$output" = "$(printf '%s\n' \
     "bootstrap: missing Requirements to install: Claude Code" \
     "bootstrap: installing Claude Code" \
-    "bootstrap: installing Claude Code isn't supported yet. Install it with 'curl -fsSL https://claude.ai/install.sh | bash', then run bootstrap again.")" ]
-  [ "$(brew_changes)" = "" ]
+    "curl: (6) Could not resolve host: claude.ai" \
+    "bootstrap: couldn't download Claude Code's installer from https://claude.ai/install.sh")" ]
+}
+
+@test "a failing official installer stops the run with a clear message" {
+  on_apple_silicon
+  fake sudo
+  serve https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh \
+    'echo "Insufficient permissions to install Homebrew to \"/opt/homebrew\"" >&2; exit 1'
+  has_claude
+  git_repo repo
+
+  run -1 bootstrap repo --yes
+
+  [ "$output" = "$(printf '%s\n' \
+    "bootstrap: missing Requirements to install: Homebrew, git, Node 22.20 or later, gh" \
+    "bootstrap: installing Homebrew" \
+    'Insufficient permissions to install Homebrew to "/opt/homebrew"' \
+    "bootstrap: Homebrew's installer failed")" ]
 }
 
 @test "Requirements found on PATH at their required version are left alone, even outside Homebrew" {
