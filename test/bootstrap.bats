@@ -11,6 +11,8 @@ setup() {
   # Installers, package managers and the machine's own platform are only
   # what a test fakes, so nothing ever runs against the real machine.
   hide brew git node npx gh claude sudo curl apt-get dnf sysctl
+  # The machine is an Apple Silicon Mac unless a test says otherwise.
+  on_apple_silicon
   # mattpocock/skills publishes two skills, and the Skill store already holds
   # both, so there are no skills to Install unless a test says otherwise.
   in_store mattpocock/skills grill-me tdd
@@ -101,8 +103,7 @@ gh_bottle() {
   bottle gh 2.95.0 gh 'echo "gh version 2.95.0 (2026-06-17)"; echo "https://github.com/cli/cli/releases/tag/v2.95.0"'
 }
 
-# The machine, as `uname -s` and `uname -m` report it. Only installing
-# Homebrew asks.
+# The machine, as `uname -s` and `uname -m` report it.
 on_apple_silicon() { fake uname 'case $1 in -s) echo Darwin ;; -m) echo arm64 ;; esac'; }
 on_linux() { fake uname 'case $1 in -s) echo Linux ;; -m) echo x86_64 ;; esac'; }
 # `sysctl -n sysctl.proc_translated` prints 1 in a process that Rosetta
@@ -329,28 +330,40 @@ requirements_present() {
   [ "$(brew_changes)" = "$(printf '%s\n' "brew install git" "brew install node" "brew install gh")" ]
 }
 
-@test "without Homebrew, an unsupported operating system stops the run before asking or installing anything" {
+@test "an unsupported operating system stops the run before asking or installing anything, whether or not Homebrew is present" {
   fake uname 'case $1 in -s) echo FreeBSD ;; -m) echo amd64 ;; esac'
   fake sudo
   homebrew_installer
+  installs_the_rest_with_homebrew
   git_repo repo
 
   run -1 bootstrap repo <<<y
+  [ "$output" = "bootstrap: FreeBSD is unsupported. bootstrap runs only on macOS, and on Linux with apt-get or dnf." ]
 
-  [ "$output" = "bootstrap: Homebrew is missing, and installing it on FreeBSD is unsupported. bootstrap installs Homebrew only on macOS, and on Linux with apt-get or dnf." ]
+  fake_homebrew
+  run -1 bootstrap repo <<<y
+  [ "$output" = "bootstrap: FreeBSD is unsupported. bootstrap runs only on macOS, and on Linux with apt-get or dnf." ]
+
   [ "$(calls sudo curl homebrew-installer)" = "" ]
+  [ "$(brew_changes)" = "" ]
 }
 
-@test "without Homebrew, a Linux distro with neither apt-get nor dnf is unsupported, and the run stops before asking or installing anything" {
+@test "a Linux distro with neither apt-get nor dnf is unsupported, and the run stops before asking or installing anything, whether or not Homebrew is present" {
   on_linux
   fake sudo
   homebrew_installer
+  installs_the_rest_with_homebrew
   git_repo repo
 
   run -1 bootstrap repo <<<y
+  [ "$output" = "bootstrap: a Linux distro without apt-get or dnf is unsupported. bootstrap runs only on macOS, and on Linux with apt-get or dnf." ]
 
-  [ "$output" = "bootstrap: Homebrew is missing, and installing it on a Linux distro without apt-get or dnf is unsupported. bootstrap installs Homebrew only on macOS, and on Linux with apt-get or dnf." ]
+  fake_homebrew
+  run -1 bootstrap repo <<<y
+  [ "$output" = "bootstrap: a Linux distro without apt-get or dnf is unsupported. bootstrap runs only on macOS, and on Linux with apt-get or dnf." ]
+
   [ "$(calls sudo curl homebrew-installer)" = "" ]
+  [ "$(brew_changes)" = "" ]
 }
 
 @test "an Intel Mac without Homebrew stops the run before asking or installing anything, as Homebrew can no longer be installed there" {

@@ -119,6 +119,19 @@ work() {
   has_line "check: missing Requirements to install: Homebrew, shellcheck 0.11 or later, bats-core 1.5 or later"
 }
 
+@test "on an unsupported operating system, check stops before asking, installing, linting or testing, even with Homebrew" {
+  fake uname 'case $1 in -s) echo FreeBSD ;; -m) echo amd64 ;; esac'
+  fake_homebrew
+  shellcheck_bottle
+  bats_bottle
+
+  run -1 check <<<y
+
+  [ "$output" = "check: FreeBSD is unsupported. check runs only on macOS, and on Linux with apt-get or dnf." ]
+  [ "$(brew_changes)" = "" ]
+  [ "$(work shellcheck)$(work bats)" = "" ]
+}
+
 @test "check refuses an unknown option, before checking any Requirement" {
   fake_homebrew
   formula shellcheck 0.11.0 shellcheck "$SHELLCHECK"

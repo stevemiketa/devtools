@@ -12,6 +12,8 @@ DEVTOOLS_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$DEVTOOLS_ROOT/lib/messages.sh"
 # shellcheck source=lib/files.sh
 . "$DEVTOOLS_ROOT/lib/files.sh"
+# shellcheck source=lib/platform.sh
+. "$DEVTOOLS_ROOT/lib/platform.sh"
 
 # is_devtools_link LINK TOOL: LINK is devtools' link to TOOL in this clone.
 is_devtools_link() {
@@ -83,7 +85,7 @@ add_source_line() {
         file=$HOME/.bash_profile
       elif [ -e "$HOME/.bashrc" ]; then
         file=$HOME/.bashrc
-      elif [ "$(uname -s)" = Darwin ]; then
+      elif [ "$(platform)" = macos ]; then
         file=$HOME/.bash_profile
       else
         file=$HOME/.bashrc

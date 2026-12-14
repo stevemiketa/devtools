@@ -4,7 +4,7 @@ My developer Tools for preparing machines and repositories for agent-assisted wo
 
 There is one Tool so far, `bootstrap`. It prepares a Target repo: it Installs skills into a shared Skill store, Links them into the repo, and runs the skills' setup there. These terms are defined in [GLOSSARY.md](GLOSSARY.md).
 
-Supported platforms are macOS and Linux distros with `apt-get` (Debian, Ubuntu) or `dnf` (Fedora, RHEL).
+Supported platforms are macOS and Linux distros with `apt-get` (Debian, Ubuntu) or `dnf` (Fedora, RHEL). On anything else, `bootstrap` and `./check` stop with an "unsupported" message before they check any Requirement.
 
 ## Install
 
@@ -90,11 +90,12 @@ A Requirement is present when its commands are on `PATH` at the required version
 - **Homebrew:** `bootstrap` runs `sudo -v` first. On Linux it then installs Homebrew's prerequisites with `sudo apt-get` (`apt-get update`, then `build-essential procps curl file git`) or `sudo dnf` (the `development-tools` group, then `procps-ng curl file git`). Last, it runs Homebrew's official installer unattended, which on macOS also installs the Xcode Command Line Tools.
 - **Claude Code:** its official installer puts `claude` in `~/.local/bin`, on macOS and Linux alike.
 
-When Homebrew is missing and can't be installed on this machine, `bootstrap` stops before asking anything:
+On a Linux distro with neither `apt-get` nor `dnf`, or on any other operating system, `bootstrap` stops before it checks any Requirement, whether or not Homebrew is installed.
+
+When Homebrew is missing and can't be installed on this Mac, `bootstrap` stops before asking anything:
 
 - on an Intel Mac, because Homebrew's installer supports only Apple Silicon (an Intel Mac that already has Homebrew works as usual);
-- in a shell running under Rosetta on Apple Silicon; run it again from a native arm64 terminal;
-- on a Linux distro with neither `apt-get` nor `dnf`, or on any other operating system.
+- in a shell running under Rosetta on Apple Silicon; run it again from a native arm64 terminal.
 
 A Requirement found below its required version is upgraded with `brew upgrade` when Homebrew installed it, meaning it resolves into Homebrew's Cellar. It's listed alongside the missing ones, under the same confirmation. Otherwise `bootstrap` stops, naming the command, where it was found and both versions, and leaves the upgrade to you:
 
@@ -176,6 +177,7 @@ CI ([`.github/workflows/check.yml`](.github/workflows/check.yml)) runs `make che
 | `lib/skills.sh` | Installing into the Skill store, Linking, and the pinned `skills` CLI version |
 | `lib/messages.sh` | the `info`, `warn` and `die` messages every Tool prints, and its `continue? [y/N]` question (`ask`) |
 | `lib/files.sh` | checking for a whole line in a text file, and adding one at the end |
+| `lib/platform.sh` | telling the supported platforms apart: macOS, Linux with `apt-get`, Linux with `dnf` |
 | `config/devtools` | the shell startup Configuration that install copies to `~/.dotfiles/devtools` |
 | `install`, `check` | install and uninstall; lint and test |
 | `test/` | the bats tests |

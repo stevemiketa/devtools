@@ -1,12 +1,14 @@
 # shellcheck shell=bash
 # Requirements: third-party software a Tool needs (see GLOSSARY.md). Needs
-# lib/messages.sh.
+# lib/messages.sh and lib/platform.sh.
 #
 # A Tool declares the Requirements it needs, then ensures them in one call:
 #
 #   ensure_requirements --ask homebrew git 'node>=22.20' gh claude-code
 #
 # NAME>=VERSION accepts VERSION or later; a bare NAME accepts any version.
+# Ensuring Requirements stops on a platform devtools doesn't support (see
+# lib/platform.sh), whether or not anything is missing.
 
 # Requirement definitions -----------------------------------------------------
 #
@@ -38,28 +40,17 @@ requirement_homebrew() {
   req_installable=homebrew_installable
 }
 
-# homebrew_installable: stop unless install_homebrew can install Homebrew
-# here: on a Mac with Apple Silicon, since Homebrew's installer refuses Intel
-# Macs, or on Linux with apt-get or dnf for its prerequisites.
+# homebrew_installable: stop unless install_homebrew can install Homebrew on
+# this supported platform: anywhere but on an Intel Mac, since Homebrew's
+# installer refuses those.
 homebrew_installable() {
-  local os supported="${0##*/} installs Homebrew only on macOS, and on Linux with apt-get or dnf."
-  os=$(uname -s)
-  case $os in
-    Darwin)
-      [ "$(uname -m)" != arm64 ] || return 0
-      # Under Rosetta, Apple Silicon reports itself as Intel, and so would
-      # Homebrew's installer.
-      if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ]; then
-        die "Homebrew is missing, and this shell runs under Rosetta, where Homebrew's installer takes this Mac for an Intel Mac and refuses it. Run ${0##*/} again from a native arm64 terminal."
-      fi
-      die "Homebrew is missing, and it can no longer be installed on Intel Macs: its installer supports only Apple Silicon."
-      ;;
-    Linux)
-      command -v apt-get >/dev/null || command -v dnf >/dev/null ||
-        die "Homebrew is missing, and installing it on a Linux distro without apt-get or dnf is unsupported. $supported"
-      ;;
-    *) die "Homebrew is missing, and installing it on $os is unsupported. $supported" ;;
-  esac
+  [ "$(platform)" = macos ] && [ "$(uname -m)" != arm64 ] || return 0
+  # Under Rosetta, Apple Silicon reports itself as Intel, and so would
+  # Homebrew's installer.
+  if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ]; then
+    die "Homebrew is missing, and this shell runs under Rosetta, where Homebrew's installer takes this Mac for an Intel Mac and refuses it. Run ${0##*/} again from a native arm64 terminal."
+  fi
+  die "Homebrew is missing, and it can no longer be installed on Intel Macs: its installer supports only Apple Silicon."
 }
 
 # install_homebrew: install Homebrew with its official installer, then put
@@ -68,27 +59,29 @@ install_homebrew() {
   # Unattended, the installer only tries sudo without a password, and
   # without sudo it skips the Command Line Tools. So ask for it once, here.
   sudo -v || die "installing Homebrew needs sudo"
-  if [ "$(uname -s)" = Linux ]; then
-    install_homebrew_prerequisites
-  fi
+  install_homebrew_prerequisites
   run_installer Homebrew https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh NONINTERACTIVE=1
   put_homebrew_on_path
 }
 
 # install_homebrew_prerequisites: on Linux, install what Homebrew's installer
-# needs with the distro's package manager. Homebrew's docs leave git out of
-# dnf's list, but its installer stops without it.
+# needs with the distro's package manager. On macOS, the installer brings
+# what it needs itself. Homebrew's docs leave git out of dnf's list, but its
+# installer stops without it.
 install_homebrew_prerequisites() {
-  if command -v apt-get >/dev/null; then
-    info "installing Homebrew's prerequisites with apt-get"
-    sudo apt-get update || die "sudo apt-get update failed"
-    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential procps curl file git ||
-      die "sudo apt-get install failed"
-  else
-    info "installing Homebrew's prerequisites with dnf"
-    sudo dnf -y group install development-tools || die "sudo dnf group install failed"
-    sudo dnf -y install procps-ng curl file git || die "sudo dnf install failed"
-  fi
+  case $(platform) in
+    apt-get)
+      info "installing Homebrew's prerequisites with apt-get"
+      sudo apt-get update || die "sudo apt-get update failed"
+      sudo DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential procps curl file git ||
+        die "sudo apt-get install failed"
+      ;;
+    dnf)
+      info "installing Homebrew's prerequisites with dnf"
+      sudo dnf -y group install development-tools || die "sudo dnf group install failed"
+      sudo dnf -y install procps-ng curl file git || die "sudo dnf install failed"
+      ;;
+  esac
 }
 
 # put_homebrew_on_path: load `brew shellenv` from where Homebrew's installer
@@ -182,12 +175,13 @@ requirement_bats_core() {
 # continue (--ask) or don't ask (--yes). Then install the missing ones and
 # upgrade the too-old ones with `brew upgrade`, in order.
 #
-# Stops the Tool, through die, when the user declines, when a missing
-# Requirement can't be installed on this machine, or when a too-old
-# Requirement wasn't installed by Homebrew.
+# Stops the Tool, through die, on an unsupported platform, when the user
+# declines, when a missing Requirement can't be installed on this machine, or
+# when a too-old Requirement wasn't installed by Homebrew.
 ensure_requirements() {
   local confirm=$1 requirement missing="" too_old="" plan="" step action formula
   shift
+  ensure_supported_platform
   for requirement in "$@"; do
     check_requirement "$requirement"
     case $req_state in

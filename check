@@ -10,6 +10,8 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 # shellcheck source=lib/messages.sh
 . lib/messages.sh
+# shellcheck source=lib/platform.sh
+. lib/platform.sh
 # shellcheck source=lib/requirements.sh
 . lib/requirements.sh
 

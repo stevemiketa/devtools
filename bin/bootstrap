@@ -22,6 +22,8 @@ DEVTOOLS_ROOT=$(cd "$(dirname "$self")/.." && pwd -P)
 . "$DEVTOOLS_ROOT/lib/messages.sh"
 # shellcheck source=lib/files.sh
 . "$DEVTOOLS_ROOT/lib/files.sh"
+# shellcheck source=lib/platform.sh
+. "$DEVTOOLS_ROOT/lib/platform.sh"
 # shellcheck source=lib/requirements.sh
 . "$DEVTOOLS_ROOT/lib/requirements.sh"
 # shellcheck source=lib/skills.sh
