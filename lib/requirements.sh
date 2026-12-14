@@ -85,16 +85,16 @@ install_homebrew_prerequisites() {
 }
 
 # put_homebrew_on_path: load `brew shellenv` from where Homebrew's installer
-# puts brew on this platform, which isn't on PATH yet.
-# DEVTOOLS_HOMEBREW_PREFIXES (colon-separated) replaces the places looked in,
-# as in config/devtools; the tests use it to hide the machine's own Homebrew.
+# puts brew, which isn't on PATH yet: the first of its prefixes on Apple
+# Silicon, Intel Macs and Linux that has it. config/devtools looks in the
+# same places, in the same order.
+#
+# Test seam: DEVTOOLS_HOMEBREW_PREFIXES (colon-separated) replaces those
+# prefixes, as it does in config/devtools. They're fixed folders that can't
+# be faked through PATH, so the tests point it at a sandbox folder instead of
+# the machine's own Homebrew. Nothing else sets it.
 put_homebrew_on_path() {
-  local rest prefix
-  case $(uname -s) in
-    Darwin) rest=/opt/homebrew ;;
-    *) rest=/home/linuxbrew/.linuxbrew ;;
-  esac
-  rest=${DEVTOOLS_HOMEBREW_PREFIXES:-$rest}:
+  local rest=${DEVTOOLS_HOMEBREW_PREFIXES:-/opt/homebrew:/usr/local:/home/linuxbrew/.linuxbrew}: prefix
   while [ -n "$rest" ]; do
     prefix=${rest%%:*}
     rest=${rest#*:}

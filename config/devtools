@@ -6,10 +6,15 @@
 #
 # Safe to load more than once: it never leaves an entry on PATH twice.
 
-# Homebrew: brew on PATH, or else brew where Homebrew's installer puts it, so
-# the next shell picks up a Homebrew the Bootstrap just installed.
-# DEVTOOLS_HOMEBREW_PREFIXES (colon-separated) replaces the places looked in;
-# the tests use it to hide the machine's own Homebrew.
+# Homebrew: brew on PATH, or else brew where Homebrew's installer puts it on
+# Apple Silicon, Intel Macs and Linux, so the next shell picks up a Homebrew
+# the Bootstrap just installed. The Bootstrap looks in the same places, in
+# the same order (put_homebrew_on_path in lib/requirements.sh).
+#
+# Test seam: DEVTOOLS_HOMEBREW_PREFIXES (colon-separated) replaces those
+# places. They're fixed folders that can't be faked through PATH, so the
+# tests point it at a sandbox folder instead of the machine's own Homebrew.
+# Nothing else sets it.
 _devtools_brew=
 if command -v brew >/dev/null 2>&1; then
   _devtools_brew=brew

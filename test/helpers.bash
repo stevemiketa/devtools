@@ -3,10 +3,15 @@
 #   load helpers.bash
 #   setup() { setup_sandbox; }
 #
-# Tests run the real entry points (./install, the Tools in bin/) and only
-# observe them from outside. The one seam is the process boundary: external
-# commands are replaced by fakes on a temporary PATH, HOME is a temporary
-# folder, and Target repos are temporary git repos.
+# Tests run the real entry points (./install, ./check, the Tools in bin/)
+# and only observe them from outside. The main seam is the process boundary:
+# external commands are replaced by fakes on a temporary PATH, HOME is a
+# temporary folder, and Target repos are temporary git repos.
+#
+# The one other seam is DEVTOOLS_HOMEBREW_PREFIXES (see setup_sandbox).
+# Homebrew's installer puts brew in fixed folders, such as /opt/homebrew,
+# which can't be faked through PATH, so devtools looks wherever this says
+# instead.
 
 bats_require_minimum_version 1.5.0
 

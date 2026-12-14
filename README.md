@@ -168,6 +168,8 @@ Which source a skill came from is read from the `skills` CLI's global lock: `~/.
 
 The tests run the real entry points (`./install`, `./check` and `bin/bootstrap`) the way a user would, and never touch your machine. `HOME` is a temporary folder, Target repos are temporary git repos, and external commands such as `brew`, `npx`, `claude`, `curl`, `sudo` and `uname` are fakes on a temporary `PATH`. `test/helpers.bash` is the harness. The zsh startup test is skipped when zsh isn't installed.
 
+The one other test seam is `DEVTOOLS_HOMEBREW_PREFIXES`. Homebrew's installer puts `brew` in fixed folders that can't be faked through `PATH`. Wherever devtools looks for a `brew` that isn't on `PATH`, it looks in `/opt/homebrew`, `/usr/local` and `/home/linuxbrew/.linuxbrew`. That happens in `config/devtools` and after `bootstrap` installs Homebrew. When this colon-separated variable is set, devtools looks in its folders instead. The tests point it at a sandbox folder, and nothing else should set it.
+
 CI ([`.github/workflows/check.yml`](.github/workflows/check.yml)) runs `make check` on macOS and Ubuntu on every push and pull request.
 
 | Path | What |
