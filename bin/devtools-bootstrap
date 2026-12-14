@@ -1,0 +1,114 @@
+#!/bin/bash
+# devtools-bootstrap: prepare a Target repo for agent-assisted work.
+#
+#   devtools-bootstrap [TARGET] [--yes]
+#
+# TARGET defaults to the current directory, and can be any folder inside the
+# Target repo. --yes installs missing Requirements without asking. Stops at the first failure; every step checks
+# before acting, so running it again carries on where it stopped.
+set -euo pipefail
+
+# Follow this Tool's ~/bin link back to the clone, then load the shared modules.
+self=${BASH_SOURCE[0]}
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+DEVTOOLS_ROOT=$(cd "$(dirname "$self")/.." && pwd -P)
+# shellcheck source=lib/messages.sh
+. "$DEVTOOLS_ROOT/lib/messages.sh"
+# shellcheck source=lib/files.sh
+. "$DEVTOOLS_ROOT/lib/files.sh"
+# shellcheck source=lib/platform.sh
+. "$DEVTOOLS_ROOT/lib/platform.sh"
+# shellcheck source=lib/requirements.sh
+. "$DEVTOOLS_ROOT/lib/requirements.sh"
+# shellcheck source=lib/skills.sh
+. "$DEVTOOLS_ROOT/lib/skills.sh"
+
+# The Bootstrap's Requirements, in the order they are installed. Each is
+# defined in lib/requirements.sh. NAME>=VERSION accepts VERSION or later.
+REQUIREMENTS=(
+  homebrew      # installs the other Requirements
+  git           # the Target repo; Homebrew
+  'node>=22.20' # brings npx; the skills CLI's minimum
+  gh            # Matt Pocock's skills use it for GitHub issues
+  claude-code   # runs the setup skill
+)
+
+# The Skill sources: the published collections of skills that the Bootstrap
+# Installs into the Skill store, all of each one's skills. Each is a GitHub
+# owner/repo, spelled as GitHub spells it, because that's how the skills CLI
+# records where a skill came from.
+SKILL_SOURCES=(
+  mattpocock/skills
+)
+
+USAGE="usage: devtools-bootstrap [TARGET] [--yes]"
+
+main() {
+  local target="" confirm=--ask arg top
+  for arg in "$@"; do
+    case $arg in
+      --yes) confirm=--yes ;;
+      -*) die "$USAGE" ;;
+      *)
+        [ -z "$target" ] || die "$USAGE"
+        target=$arg
+        ;;
+    esac
+  done
+  target=${target:-$PWD}
+
+  # The steps, in order. The Target repo is the git repository that TARGET
+  # is in, so any folder inside it will do.
+  top=$(repo_top "$target") || die "$target is not a git repository"
+  target=$top
+  ensure_requirements "$confirm" "${REQUIREMENTS[@]}"
+  install_skills "${SKILL_SOURCES[@]}"
+  link_skills "$target" "${SKILL_SOURCES[@]}"
+  remove_global_links "$target" "${SKILL_SOURCES[@]}"
+  # Setup stays last: it sets up the skills the steps before it put in place.
+  run_setup "$target"
+}
+
+# repo_top PATH: print the top folder of the git repository that PATH is in:
+# PATH itself, as given, when it holds .git (a folder, or a file in a git
+# worktree), or else the nearest folder above it that does. Fails when PATH
+# isn't in a git repository. git may be missing until the Requirements are
+# ensured, so this looks for .git rather than asking git.
+repo_top() {
+  local dir
+  if [ -e "$1/.git" ]; then
+    printf '%s\n' "$1"
+    return
+  fi
+  dir=$(CDPATH='' cd -- "$1" 2>/dev/null && pwd) || return 1
+  while [ ! -e "$dir/.git" ]; do
+    [ -n "$dir" ] || return 1
+    dir=${dir%/*}
+  done
+  printf '%s\n' "${dir:-/}"
+}
+
+# run_setup TARGET: run the skills' setup in TARGET, in an interactive Claude
+# Code session on this terminal, and carry on once the user exits it. Skip it
+# when TARGET is set up already, and say how to run it anyway.
+run_setup() {
+  local file cd_target
+  for file in "$1/AGENTS.md" "$1/CLAUDE.md"; do
+    if has_line "$file" "## Agent skills"; then
+      printf -v cd_target 'cd %q' "$1"
+      info "skipping setup: $file already has a \"## Agent skills\" section"
+      info "to run setup yourself: $cd_target && claude \"/setup-matt-pocock-skills\""
+      return
+    fi
+  done
+  (cd "$1" && claude "/setup-matt-pocock-skills") ||
+    die "setup failed: claude \"/setup-matt-pocock-skills\" exited with status $?"
+}
+
+main "$@"

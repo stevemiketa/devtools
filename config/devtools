@@ -1,0 +1,74 @@
+# shellcheck shell=bash
+# devtools' shell startup Configuration, loaded by bash and zsh.
+#
+# ./install copies this file to ~/.dotfiles/devtools and overwrites it on
+# every run, so edit it in the devtools clone, not there.
+#
+# Safe to load more than once: it never leaves an entry that it or
+# `brew shellenv` adds on PATH twice. Entries the user repeated stay as they
+# were.
+
+# Homebrew: brew on PATH, or else brew where Homebrew's installer puts it on
+# Apple Silicon, Intel Macs and Linux, so the next shell picks up a Homebrew
+# the Bootstrap just installed. The Bootstrap looks in the same places, in
+# the same order (put_homebrew_on_path in lib/requirements.sh).
+#
+# Test seam: DEVTOOLS_HOMEBREW_PREFIXES (colon-separated) replaces those
+# places. They're fixed folders that can't be faked through PATH, so the
+# tests point it at a sandbox folder instead of the machine's own Homebrew.
+# Nothing else sets it.
+_devtools_brew=
+if command -v brew >/dev/null 2>&1; then
+  _devtools_brew=brew
+else
+  _devtools_rest=${DEVTOOLS_HOMEBREW_PREFIXES:-/opt/homebrew:/usr/local:/home/linuxbrew/.linuxbrew}:
+  while [ -z "$_devtools_brew" ] && [ -n "$_devtools_rest" ]; do
+    _devtools_dir=${_devtools_rest%%:*}
+    _devtools_rest=${_devtools_rest#*:}
+    if [ -n "$_devtools_dir" ] && [ -x "$_devtools_dir/bin/brew" ]; then
+      _devtools_brew=$_devtools_dir/bin/brew
+    fi
+  done
+fi
+# The PATH entries added below, between colons. Only these are kept once
+# each at the end.
+_devtools_added=:
+
+# `brew shellenv` puts Homebrew's folders in front of PATH again whenever
+# they aren't already first. They're whatever now comes before the old PATH.
+if [ -n "$_devtools_brew" ]; then
+  _devtools_rest=$PATH
+  eval "$("$_devtools_brew" shellenv)"
+  case $PATH in
+    *":$_devtools_rest") _devtools_added=$_devtools_added${PATH%":$_devtools_rest"}: ;;
+  esac
+fi
+
+# Claude Code's installer puts `claude` in ~/.local/bin.
+if [ -d "$HOME/.local/bin" ]; then
+  PATH="$HOME/.local/bin:$PATH"
+  _devtools_added=$_devtools_added$HOME/.local/bin:
+fi
+
+# devtools' Tools come first.
+PATH="$HOME/bin:$PATH"
+_devtools_added=$_devtools_added$HOME/bin:
+
+# Keep only the first of each entry added above, so loading this file again
+# leaves PATH as it was. Every other entry stays, repeated or not.
+_devtools_rest=$PATH:
+_devtools_path=
+while [ -n "$_devtools_rest" ]; do
+  _devtools_dir=${_devtools_rest%%:*}
+  _devtools_rest=${_devtools_rest#*:}
+  case $_devtools_added in
+    *":$_devtools_dir:"*)
+      case ":$_devtools_path:" in
+        *":$_devtools_dir:"*) continue ;;
+      esac
+      ;;
+  esac
+  _devtools_path=${_devtools_path:+$_devtools_path:}$_devtools_dir
+done
+export PATH="$_devtools_path"
+unset _devtools_brew _devtools_added _devtools_rest _devtools_path _devtools_dir

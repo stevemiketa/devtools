@@ -1,0 +1,39 @@
+#!/bin/bash
+# Lint and test devtools, after ensuring the Requirements for that.
+#
+#   ./check [--yes]    (or: make check)
+#
+# --yes installs missing Requirements without asking, and so does running in
+# CI, which sets CI (as GitHub Actions does): there is no one there to ask.
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")"
+# shellcheck source=lib/messages.sh
+. lib/messages.sh
+# shellcheck source=lib/platform.sh
+. lib/platform.sh
+# shellcheck source=lib/requirements.sh
+. lib/requirements.sh
+
+# The Requirements of developing devtools. Each is defined in
+# lib/requirements.sh. NAME>=VERSION accepts VERSION or later. Homebrew,
+# which installs them, is ensured only when one has to be installed.
+REQUIREMENTS=(
+  'shellcheck>=0.11' # lint; older ones don't know bats' $stderr
+  'bats-core>=1.5'   # the tests; test/helpers.bash needs 1.5
+)
+
+case "$*" in
+  "") confirm=--ask ;;
+  --yes) confirm=--yes ;;
+  *) die "usage: ./check [--yes]" ;;
+esac
+[ -z "${CI:-}" ] || confirm=--yes
+
+ensure_requirements "$confirm" "${REQUIREMENTS[@]}"
+
+shellcheck install check bin/* lib/*.sh config/devtools
+# SC2016: fake scripts are single-quoted on purpose; they expand when the
+# fake runs.
+shellcheck --exclude=SC2016 test/*.bash test/*.bats
+bats test

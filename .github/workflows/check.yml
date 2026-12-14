@@ -1,0 +1,29 @@
+name: check
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # make check ensures shellcheck and bats-core itself, through Homebrew.
+      # The Ubuntu runner has Homebrew, but not on PATH; put it there, as
+      # ~/.dotfiles/devtools does in a developer's shell.
+      - name: Put Homebrew on PATH (Linux)
+        if: runner.os == 'Linux'
+        run: echo /home/linuxbrew/.linuxbrew/bin >> "$GITHUB_PATH"
+      # The shell startup tests run in zsh too, instead of skipping. zsh isn't
+      # a devtools Requirement, so make check doesn't install it.
+      - name: Install zsh (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y zsh
+
+      - run: make check

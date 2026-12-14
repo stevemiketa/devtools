@@ -1,0 +1,150 @@
+#!/bin/bash
+# Install devtools' Tools into ~/bin, and its shell startup Configuration as
+# ~/.dotfiles/devtools, loaded from the login shell's startup file. Remove
+# them all with --uninstall.
+#
+#   ./install                (or: make install)
+#   ./install --uninstall    (or: make uninstall)
+set -euo pipefail
+
+DEVTOOLS_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+# shellcheck source=lib/messages.sh
+. "$DEVTOOLS_ROOT/lib/messages.sh"
+# shellcheck source=lib/files.sh
+. "$DEVTOOLS_ROOT/lib/files.sh"
+# shellcheck source=lib/platform.sh
+. "$DEVTOOLS_ROOT/lib/platform.sh"
+
+# is_devtools_link LINK TOOL: LINK is devtools' link to TOOL in this clone.
+is_devtools_link() {
+  [ -L "$1" ] && [ "$(readlink "$1")" = "$2" ]
+}
+
+# Install every Tool in bin/ into ~/bin, as a link to it in this clone.
+# Entries that aren't ours are left alone.
+install_tools() {
+  local tool link
+  mkdir -p "$HOME/bin"
+  for tool in "$DEVTOOLS_ROOT"/bin/*; do
+    link=$HOME/bin/${tool##*/}
+    if is_devtools_link "$link" "$tool"; then
+      continue
+    elif [ -e "$link" ] || [ -L "$link" ]; then
+      warn "$link is not a devtools link, so it was left alone"
+    else
+      ln -s "$tool" "$link"
+      info "installed $link"
+    fi
+  done
+}
+
+# Remove devtools' links from ~/bin, and nothing else.
+uninstall_tools() {
+  local tool link
+  for tool in "$DEVTOOLS_ROOT"/bin/*; do
+    link=$HOME/bin/${tool##*/}
+    if is_devtools_link "$link" "$tool"; then
+      rm "$link"
+      info "removed $link"
+    fi
+  done
+}
+
+# Copy devtools' startup file to ~/.dotfiles/devtools, overwriting it on
+# every run. Says so only when the copy's contents change.
+install_startup_file() {
+  local file=$DEVTOOLS_ROOT/config/devtools copy=$HOME/.dotfiles/devtools
+  local verb=updated
+  if [ ! -e "$copy" ]; then
+    verb=created
+  elif [ "$(cksum < "$copy")" = "$(cksum < "$file")" ]; then
+    verb=
+  fi
+  mkdir -p "$HOME/.dotfiles"
+  cp "$file" "$copy"
+  if [ -n "$verb" ]; then
+    info "$verb $copy"
+  fi
+}
+
+# The line that loads ~/.dotfiles/devtools, marked as devtools' own.
+# shellcheck disable=SC2016 # $HOME expands when the startup file runs
+SOURCE_LINE='source "$HOME/.dotfiles/devtools" # added by devtools'
+
+# Add the source line to the login shell's startup file, unless it's there.
+add_source_line() {
+  local shell=${SHELL:-} file
+  shell=${shell##*/}
+  case $shell in
+    zsh) file=$HOME/.zshrc ;;
+    # Exactly one bash file. When there's none, create ~/.bash_profile on
+    # macOS but ~/.bashrc elsewhere, because on Linux a ~/.bash_profile stops
+    # login shells from reading ~/.profile.
+    bash)
+      if [ -e "$HOME/.bash_profile" ]; then
+        file=$HOME/.bash_profile
+      elif [ -e "$HOME/.bashrc" ]; then
+        file=$HOME/.bashrc
+      elif [ "$(platform)" = macos ]; then
+        file=$HOME/.bash_profile
+      else
+        file=$HOME/.bashrc
+      fi
+      ;;
+    *)
+      warn "${shell:-the login shell} isn't bash or zsh, so no startup file was changed; load $HOME/.dotfiles/devtools from yours"
+      return
+      ;;
+  esac
+  if has_line "$file" "$SOURCE_LINE"; then
+    return
+  fi
+  append_line "$file" "$SOURCE_LINE"
+  info "$file now sources $HOME/.dotfiles/devtools"
+}
+
+# Remove the source line from every startup file it could be in, whatever the
+# login shell is now. Everything else in each file is kept as it was.
+remove_source_lines() {
+  local file line newline kept
+  for file in "$HOME/.zshrc" "$HOME/.bash_profile" "$HOME/.bashrc"; do
+    has_line "$file" "$SOURCE_LINE" || continue
+    kept=
+    while :; do
+      if IFS= read -r line; then
+        newline=$'\n'
+      elif [ -n "$line" ]; then
+        newline=
+      else
+        break
+      fi
+      [ "$line" = "$SOURCE_LINE" ] || kept+=$line$newline
+    done < "$file"
+    # Write through the path, so a startup file that is a link stays one.
+    printf '%s' "$kept" > "$file"
+    info "$file no longer sources $HOME/.dotfiles/devtools"
+  done
+}
+
+# Remove ~/.dotfiles/devtools, and nothing else in ~/.dotfiles.
+uninstall_startup_file() {
+  local copy=$HOME/.dotfiles/devtools
+  if [ -e "$copy" ]; then
+    rm "$copy"
+    info "removed $copy"
+  fi
+}
+
+case "$*" in
+  "")
+    install_tools
+    install_startup_file
+    add_source_line
+    ;;
+  --uninstall)
+    uninstall_tools
+    remove_source_lines
+    uninstall_startup_file
+    ;;
+  *) die "usage: ./install [--uninstall]" ;;
+esac
