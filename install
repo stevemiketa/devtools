@@ -10,6 +10,8 @@ set -euo pipefail
 DEVTOOLS_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck source=lib/messages.sh
 . "$DEVTOOLS_ROOT/lib/messages.sh"
+# shellcheck source=lib/files.sh
+. "$DEVTOOLS_ROOT/lib/files.sh"
 
 # is_devtools_link LINK TOOL: LINK is devtools' link to TOOL in this clone.
 is_devtools_link() {
@@ -66,16 +68,6 @@ install_startup_file() {
 # shellcheck disable=SC2016 # $HOME expands when the startup file runs
 SOURCE_LINE='source "$HOME/.dotfiles/devtools" # added by devtools'
 
-# has_source_line FILE: FILE exists and has the source line.
-has_source_line() {
-  local line
-  [ -f "$1" ] || return 1
-  while IFS= read -r line || [ -n "$line" ]; do
-    [ "$line" = "$SOURCE_LINE" ] && return 0
-  done < "$1"
-  return 1
-}
-
 # Add the source line to the login shell's startup file, unless it's there.
 add_source_line() {
   local shell=${SHELL:-} file
@@ -101,14 +93,10 @@ add_source_line() {
       return
       ;;
   esac
-  if has_source_line "$file"; then
+  if has_line "$file" "$SOURCE_LINE"; then
     return
   fi
-  # Finish a last line that has no newline, so the source line is its own.
-  if [ -s "$file" ] && [ -n "$(tail -c 1 "$file")" ]; then
-    printf '\n' >> "$file"
-  fi
-  printf '%s\n' "$SOURCE_LINE" >> "$file"
+  append_line "$file" "$SOURCE_LINE"
   info "$file now sources $HOME/.dotfiles/devtools"
 }
 
@@ -117,7 +105,7 @@ add_source_line() {
 remove_source_lines() {
   local file line newline kept
   for file in "$HOME/.zshrc" "$HOME/.bash_profile" "$HOME/.bashrc"; do
-    has_source_line "$file" || continue
+    has_line "$file" "$SOURCE_LINE" || continue
     kept=
     while :; do
       if IFS= read -r line; then

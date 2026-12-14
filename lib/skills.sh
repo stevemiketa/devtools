@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # The Skill store and Skill sources (see GLOSSARY.md and ADR-0001). Needs
-# lib/messages.sh, Node's npx on PATH, and git to Link skills into a repo.
+# lib/messages.sh, lib/files.sh, Node's npx on PATH, and git to Link skills
+# into a repo.
 
 # The skills CLI, pinned so that its flags and folder layout can't change
 # underneath devtools. It always runs as `npx --yes "$SKILLS_CLI" ...`:
@@ -60,7 +61,7 @@ install_skills() {
 # user's home, so git ignores them through TARGET's own exclude file, never a
 # .gitignore that the repo shares.
 link_skills() {
-  local target=$1 exclude name link
+  local target=$1 exclude name link rule
   shift
   # Ask git where the exclude file is: in a worktree, .git is a file. git
   # prints a path relative to TARGET, unless it's outside TARGET.
@@ -83,7 +84,8 @@ link_skills() {
     fi
     # Anchored at the repo's top, and with no trailing slash, which would
     # match only folders: git sees a link as a file.
-    add_line "/.claude/skills/$name" "$exclude"
+    rule=/.claude/skills/$name
+    has_line "$exclude" "$rule" || append_line "$exclude" "$rule"
   done
 }
 
@@ -109,18 +111,6 @@ remove_global_links() {
 # the skill NAME in the Skill store.
 is_store_link() {
   [ -L "$1" ] && [ "$1" -ef "$SKILL_STORE/$2" ]
-}
-
-# add_line LINE FILE: add LINE to the end of FILE, unless FILE has it already.
-add_line() {
-  if [ -f "$2" ] && is_line_of "$1" "$(<"$2")"; then
-    return
-  fi
-  # End a last line that has no newline, rather than add to it.
-  if [ -s "$2" ] && [ -n "$(tail -c 1 "$2")" ]; then
-    echo >>"$2"
-  fi
-  printf '%s\n' "$1" >>"$2"
 }
 
 # skills_in_store SOURCE...: print, one per line, each skill in the Skill

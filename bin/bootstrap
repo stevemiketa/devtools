@@ -20,6 +20,8 @@ done
 DEVTOOLS_ROOT=$(cd "$(dirname "$self")/.." && pwd -P)
 # shellcheck source=lib/messages.sh
 . "$DEVTOOLS_ROOT/lib/messages.sh"
+# shellcheck source=lib/files.sh
+. "$DEVTOOLS_ROOT/lib/files.sh"
 # shellcheck source=lib/requirements.sh
 . "$DEVTOOLS_ROOT/lib/requirements.sh"
 # shellcheck source=lib/skills.sh
@@ -91,16 +93,6 @@ run_setup() {
   done
   (cd "$1" && claude "/setup-matt-pocock-skills") ||
     die "setup failed: claude \"/setup-matt-pocock-skills\" exited with status $?"
-}
-
-# has_line FILE LINE: FILE exists and has LINE as one of its whole lines.
-has_line() {
-  local line
-  [ -f "$1" ] || return 1
-  while IFS= read -r line || [ -n "$line" ]; do
-    [ "$line" = "$2" ] && return 0
-  done < "$1"
-  return 1
 }
 
 main "$@"
