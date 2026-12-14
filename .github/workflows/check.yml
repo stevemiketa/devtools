@@ -14,13 +14,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Until make check ensures its own Requirements (stevemiketa/devtools#7).
-      - name: Install shellcheck and bats-core (macOS)
-        if: runner.os == 'macOS'
-        run: brew install shellcheck bats-core
-      # zsh too, so the shell startup tests run in zsh instead of skipping.
-      - name: Install shellcheck, bats-core and zsh (Linux)
+      # make check ensures shellcheck and bats-core itself, through Homebrew.
+      # The Ubuntu runner has Homebrew, but not on PATH; put it there, as
+      # ~/.dotfiles/devtools does in a developer's shell.
+      - name: Put Homebrew on PATH (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y shellcheck bats zsh
+        run: echo /home/linuxbrew/.linuxbrew/bin >> "$GITHUB_PATH"
+      # The shell startup tests run in zsh too, instead of skipping. zsh isn't
+      # a devtools Requirement, so make check doesn't install it.
+      - name: Install zsh (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y zsh
 
       - run: make check
