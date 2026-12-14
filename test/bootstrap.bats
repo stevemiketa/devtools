@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# The Bootstrap: validate the Target repo, ensure the Requirements, and run
-# setup there last.
+# The Bootstrap: validate the Target repo, ensure the Requirements, Install
+# missing skills into the Skill store, and run setup there last.
 
 load helpers.bash
 
@@ -10,6 +10,9 @@ setup() {
   # Installers, package managers and the machine's own platform are only
   # what a test fakes, so nothing ever runs against the real machine.
   hide brew git node npx gh claude sudo curl apt-get dnf sysctl
+  # mattpocock/skills publishes two skills, and the Skill store already holds
+  # both, so there are no skills to Install unless a test says otherwise.
+  in_store mattpocock/skills grill-me tdd
 }
 
 bootstrap() {
@@ -17,12 +20,12 @@ bootstrap() {
 }
 
 # Each of the Bootstrap's Requirements, present at a version it accepts. The
-# fakes print each command's real `--version` output. has_git, has_node and
-# has_gh need fake_homebrew first.
+# fakes print each command's real `--version` output, and npx runs the fake
+# skills CLI. has_git, has_node and has_gh need fake_homebrew first.
 has_git() { formula git 2.54.0 git 'echo "git version 2.54.0"'; }
 has_node() {
   formula node 26.4.0 node 'echo v26.4.0'
-  formula node 26.4.0 npx 'echo 11.17.0'
+  formula node 26.4.0 npx "$(npx_runs_skills)"
 }
 has_gh() {
   formula gh 2.95.0 gh 'echo "gh version 2.95.0 (2026-06-17)"; echo "https://github.com/cli/cli/releases/tag/v2.95.0"'
@@ -76,7 +79,7 @@ mv '$download/claude' \"\$HOME/.local/bin/claude\""
 node_from_nvm() {
   NVM_BIN=$HOME/.nvm/versions/node/v$1/bin
   fake_in "$NVM_BIN" node "echo v$1"
-  fake_in "$NVM_BIN" npx 'echo 10.9.3'
+  fake_in "$NVM_BIN" npx "$(npx_runs_skills)"
   PATH=$NVM_BIN:$PATH
 }
 
@@ -84,7 +87,7 @@ node_from_nvm() {
 git_bottle() { bottle git 2.54.0 git 'echo "git version 2.54.0"'; }
 node_bottle() {
   bottle node 26.4.0 node 'echo v26.4.0'
-  bottle node 26.4.0 npx 'echo 11.17.0'
+  bottle node 26.4.0 npx "$(npx_runs_skills)"
 }
 gh_bottle() {
   bottle gh 2.95.0 gh 'echo "gh version 2.95.0 (2026-06-17)"; echo "https://github.com/cli/cli/releases/tag/v2.95.0"'
@@ -522,7 +525,7 @@ requirements_present() {
   formula node@22 22.10.0 node 'echo v22.10.0'
   formula node@22 22.10.0 npx 'echo 10.9.3'
   bottle node@22 22.21.0 node 'echo v22.21.0'
-  bottle node@22 22.21.0 npx 'echo 10.9.4'
+  bottle node@22 22.21.0 npx "$(npx_runs_skills)"
   git_repo repo
 
   run -0 bootstrap repo --yes
@@ -602,6 +605,160 @@ requirements_present() {
   [ "$(brew_changes)" = "" ]
 }
 
+# Skill store ------------------------------------------------------------------
+
+@test "a Skill store already holding every skill the Skill source publishes gets nothing Installed" {
+  requirements_present
+  git_repo repo
+
+  run -0 bootstrap repo
+
+  [ "$output" = "" ]
+  [ "$(calls npx)" = "npx --yes skills@1.10.1 add mattpocock/skills --list" ]
+}
+
+@test "an empty Skill store gets every skill the Skill source publishes, Installed by the pinned skills CLI for Codex" {
+  requirements_present
+  rm -rf "$HOME/.agents"
+  git_repo repo
+
+  run -0 bootstrap repo
+
+  has_line "bootstrap: installing skills from mattpocock/skills: grill-me, tdd"
+  [ "$(calls npx)" = "$(printf '%s\n' \
+    "npx --yes skills@1.10.1 add mattpocock/skills --list" \
+    "npx --yes skills@1.10.1 add mattpocock/skills -g -a codex --skill grill-me tdd -y")" ]
+  [ "$(ls "$HOME/.agents/skills")" = "$(printf '%s\n' grill-me tdd)" ]
+}
+
+@test "a Skill store holding some of the Skill source's skills gets only the missing ones, and the ones it holds are left unchanged" {
+  requirements_present
+  publishes mattpocock/skills to-prd zoom-out
+  touch "$HOME/.agents/skills/tdd/MARKER.md"
+  git_repo repo
+
+  run -0 bootstrap repo
+
+  [ "$(calls npx)" = "$(printf '%s\n' \
+    "npx --yes skills@1.10.1 add mattpocock/skills --list" \
+    "npx --yes skills@1.10.1 add mattpocock/skills -g -a codex --skill to-prd zoom-out -y")" ]
+  [ -f "$HOME/.agents/skills/tdd/MARKER.md" ]
+}
+
+@test "a skill that the Skill source published since the last run is Installed on re-run, and update is never run" {
+  requirements_present
+  git_repo repo
+  run -0 bootstrap repo
+  publishes mattpocock/skills to-prd
+
+  run -0 bootstrap repo
+
+  [ "$(calls npx)" = "$(printf '%s\n' \
+    "npx --yes skills@1.10.1 add mattpocock/skills --list" \
+    "npx --yes skills@1.10.1 add mattpocock/skills --list" \
+    "npx --yes skills@1.10.1 add mattpocock/skills -g -a codex --skill to-prd -y")" ]
+}
+
+@test "a skill in the Skill store that the skills CLI didn't Install from the Skill source is left alone, with a warning" {
+  requirements_present
+  publishes mattpocock/skills to-prd
+  # The user's own to-prd, which the skills CLI's global lock doesn't record.
+  mkdir "$HOME/.agents/skills/to-prd"
+  git_repo repo
+
+  run -0 bootstrap repo
+
+  [ "$output" = "bootstrap: warning: $HOME/.agents/skills/to-prd wasn't installed from mattpocock/skills, so it's left alone" ]
+  [ "$(calls npx)" = "npx --yes skills@1.10.1 add mattpocock/skills --list" ]
+}
+
+@test "with XDG_STATE_HOME set, the skills CLI's global lock is read from there" {
+  requirements_present
+  export XDG_STATE_HOME=$HOME/.local/state
+  rm -rf "$HOME/.agents"
+  in_store mattpocock/skills grill-me tdd
+  git_repo repo
+
+  run -0 bootstrap repo
+
+  [ "$output" = "" ]
+  [ "$(calls npx)" = "npx --yes skills@1.10.1 add mattpocock/skills --list" ]
+}
+
+@test "a Skill source that can't be listed stops the Bootstrap non-zero, with the skills CLI's error, and Installs nothing" {
+  requirements_present
+  publishes mattpocock/skills to-prd
+  offline
+  git_repo repo
+
+  run -1 bootstrap repo
+
+  has_line "■  Failed to clone repository"
+  [ "${lines[${#lines[@]}-1]}" = "bootstrap: couldn't list the skills in mattpocock/skills" ]
+  [ "$(calls npx)" = "npx --yes skills@1.10.1 add mattpocock/skills --list" ]
+}
+
+@test "a failed Install stops the Bootstrap non-zero, and a re-run Installs what's still missing" {
+  requirements_present
+  publishes mattpocock/skills to-prd
+  offline --after-listing
+  git_repo repo
+
+  run -1 bootstrap repo
+
+  has_line "■  Failed to clone repository"
+  [ "${lines[${#lines[@]}-1]}" = "bootstrap: installing skills from mattpocock/skills failed" ]
+  [ ! -e "$HOME/.agents/skills/to-prd" ]
+
+  online
+  run -0 bootstrap repo
+
+  [ -d "$HOME/.agents/skills/to-prd" ]
+}
+
+@test "a listing with no skill names the Bootstrap can read stops it, rather than Installing nothing" {
+  requirements_present
+  publishes mattpocock/skills to-prd
+  # FORCE_COLOR makes the skills CLI colour its own │ glyphs, even with NO_COLOR.
+  export FORCE_COLOR=1
+  git_repo repo
+
+  run -1 bootstrap repo
+
+  [ "${lines[${#lines[@]}-1]}" = "bootstrap: found no skill names in the skills CLI's listing of mattpocock/skills" ]
+  [ "$(calls npx)" = "npx --yes skills@1.10.1 add mattpocock/skills --list" ]
+}
+
+@test "skill names are read from the listing even when CI is set, which makes the skills CLI colour them" {
+  requirements_present
+  publishes mattpocock/skills to-prd
+  export CI=true
+  git_repo repo
+
+  run -0 bootstrap repo
+
+  [ "$(calls npx | tail -n 1)" = "npx --yes skills@1.10.1 add mattpocock/skills -g -a codex --skill to-prd -y" ]
+}
+
+@test "skills are Installed once the Requirements are ensured, with the Node that step installed" {
+  fake_homebrew
+  has_git
+  has_gh
+  has_claude
+  node_bottle
+  publishes mattpocock/skills to-prd
+  git_repo repo
+
+  run -0 bootstrap repo --yes
+
+  [ "${lines[0]}" = "bootstrap: missing Requirements to install: Node 22.20 or later" ]
+  [ "${lines[1]}" = "bootstrap: installing Node" ]
+  [ "${lines[2]}" = "bootstrap: installing skills from mattpocock/skills: to-prd" ]
+  [ "$(calls npx | tail -n 1)" = "npx --yes skills@1.10.1 add mattpocock/skills -g -a codex --skill to-prd -y" ]
+}
+
+# Setup ------------------------------------------------------------------------
+
 @test "in a Target repo that isn't set up, bootstrap runs the setup skill in a Claude Code session there" {
   requirements_present
   git_repo repo
@@ -670,8 +827,9 @@ requirements_present() {
   has_git
   has_node
   gh_bottle
-  # The setup skill uses gh, which this run installs.
-  has_claude 'gh --version > /dev/null'
+  publishes mattpocock/skills to-prd
+  # The setup skill uses gh and the skills, which this run installs.
+  has_claude 'gh --version > /dev/null && [ -d "$HOME/.agents/skills/to-prd" ]'
   git_repo repo
 
   run -0 bootstrap repo --yes
