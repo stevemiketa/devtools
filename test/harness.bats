@@ -93,3 +93,75 @@ setup() { setup_sandbox; }
   [ "$output" = 'Error: No available formula with the name "gh".' ]
   [ ! -e "$BREW_PREFIX/bin/gh" ]
 }
+
+@test "a fake skills CLI lists a Skill source's skills, one name line each, and installs nothing" {
+  publishes mattpocock/skills grill-me tdd
+  fake npx "$(npx_runs_skills)"
+
+  run -0 npx --yes skills@1.10.1 add mattpocock/skills --list
+
+  has_line "│    grill-me"
+  has_line "│      The grill-me skill."
+  has_line "│    tdd"
+  [ ! -e "$HOME/.agents" ]
+}
+
+@test "a fake skills CLI colours skill names when CI is set, unless NO_COLOR is, like the real one" {
+  publishes mattpocock/skills tdd
+  fake npx "$(npx_runs_skills)"
+
+  run -0 env CI=true npx --yes skills@1.10.1 add mattpocock/skills --list
+  has_line $'│    \e[36mtdd\e[39m'
+
+  run -0 env CI=true NO_COLOR=1 npx --yes skills@1.10.1 add mattpocock/skills --list
+  has_line "│    tdd"
+}
+
+@test "a fake skills CLI installs skills into the Skill store and records their source in its global lock" {
+  publishes mattpocock/skills grill-me tdd
+  fake npx "$(npx_runs_skills)"
+
+  run -0 npx --yes skills@1.10.1 add mattpocock/skills -g -a codex --skill tdd -y
+
+  [ "$(ls "$HOME/.agents/skills")" = "tdd" ]
+  [ -f "$HOME/.agents/skills/tdd/SKILL.md" ]
+  # As skills@1.10.1 writes it, for a skill outside any plugin.
+  [ "$(cat "$HOME/.agents/.skill-lock.json")" = '{
+  "dismissed": {},
+  "skills": {
+    "tdd": {
+      "commit": "dc4eb4d7e5e8c7a6720fb10d7823984ad11b49bf",
+      "installedAt": "2026-12-13T22:19:22.993Z",
+      "skillFolderHash": "00b896d811adffad747c7ca30078d909d60c7f93",
+      "skillPath": "skills/tdd/SKILL.md",
+      "source": "mattpocock/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/mattpocock/skills.git",
+      "updatedAt": "2026-12-13T22:19:22.993Z"
+    }
+  },
+  "version": 3
+}' ]
+}
+
+@test "a fake skills CLI keeps its global lock under XDG_STATE_HOME when that's set, like the real one" {
+  publishes mattpocock/skills tdd
+  fake npx "$(npx_runs_skills)"
+  export XDG_STATE_HOME=$HOME/state
+
+  run -0 npx --yes skills@1.10.1 add mattpocock/skills -g -a codex --skill tdd -y
+
+  [ -f "$HOME/state/skills/.skill-lock.json" ]
+  [ -d "$HOME/.agents/skills/tdd" ]
+  [ ! -e "$HOME/.agents/.skill-lock.json" ]
+}
+
+@test "a fake skills CLI fails to clone a Skill source while offline" {
+  publishes mattpocock/skills tdd
+  fake npx "$(npx_runs_skills)"
+  offline
+
+  run -1 npx --yes skills@1.10.1 add mattpocock/skills --list
+
+  has_line "■  Failed to clone repository"
+}
