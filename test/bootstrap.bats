@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
-# The Bootstrap: validate the Target repo, then ensure the Requirements.
+# The Bootstrap: validate the Target repo, ensure the Requirements, and run
+# setup there last.
 
 load helpers.bash
 
@@ -24,10 +25,30 @@ has_node() {
 has_gh() {
   formula gh 2.95.0 gh 'echo "gh version 2.95.0 (2026-06-17)"; echo "https://github.com/cli/cli/releases/tag/v2.95.0"'
 }
+# has_claude [SCRIPT]: Claude Code, in ~/.local/bin, where its official
+# installer puts it. Anything but --version starts a session, which the fake
+# records (see `sessions`) before running SCRIPT, the session's outcome. A
+# session succeeds by default.
 has_claude() {
-  # Claude Code's official installer puts it in ~/.local/bin.
-  fake_in "$HOME/.local/bin" claude 'echo "2.1.311 (Claude Code)"'
+  local log
+  printf -v log %q "$CALLS/claude-sessions"
+  fake_in "$HOME/.local/bin" claude '
+case $1 in
+  --version) echo "2.1.311 (Claude Code)"; exit ;;
+esac
+printf "in %s: claude%s\n" "$(pwd -P)" "$(printf " %q" "$@")" >> '"$log"'
+'"${1:-}"
   PATH=$HOME/.local/bin:$PATH
+}
+
+# sessions: print each Claude Code session the Bootstrap started, one per
+# line, as "in DIR: claude ARG...", where DIR is the session's working
+# directory (with symlinks resolved) and each ARG is quoted as the shell
+# would need it.
+sessions() {
+  if [ -f "$CALLS/claude-sessions" ]; then
+    cat "$CALLS/claude-sessions"
+  fi
 }
 
 # node_from_nvm VERSION: Node at VERSION, installed by nvm rather than
@@ -318,4 +339,94 @@ requirements_present() {
 
   [ "$output" = "bootstrap: node at $BREW_PREFIX/bin/node is version 20.11.0, but 22.20 or later is required. Homebrew didn't install it, so upgrade it yourself, then run bootstrap again." ]
   [ "$(brew_changes)" = "" ]
+}
+
+@test "in a Target repo that isn't set up, bootstrap runs the setup skill in a Claude Code session there" {
+  requirements_present
+  git_repo repo
+  target=$(cd repo && pwd -P)
+  mkdir elsewhere
+  cd elsewhere
+
+  run -0 bootstrap ../repo
+
+  [ "$(sessions)" = "in $target: claude /setup-matt-pocock-skills" ]
+}
+
+@test "an AGENTS.md or CLAUDE.md without an Agent skills section doesn't count as set up, so bootstrap runs setup" {
+  requirements_present
+  git_repo repo
+  target=$(cd repo && pwd -P)
+  printf '%s\n' "# AGENTS.md" "" "### Agent skills" > repo/AGENTS.md
+  printf '%s\n' "# CLAUDE.md" "" "## Agent skills setup" "" "Setup adds ## Agent skills to AGENTS.md." > repo/CLAUDE.md
+
+  run -0 bootstrap repo
+
+  [ "$(sessions)" = "in $target: claude /setup-matt-pocock-skills" ]
+}
+
+@test "in a Target repo whose AGENTS.md has an Agent skills section, bootstrap skips setup and says how to run it yourself" {
+  requirements_present
+  git_repo repo
+  printf '%s\n' "# AGENTS.md" "" "## Agent skills" "" "### Issue tracker" > repo/AGENTS.md
+
+  run -0 bootstrap repo
+
+  [ "$output" = "$(printf '%s\n' \
+    'bootstrap: skipping setup: repo/AGENTS.md already has a "## Agent skills" section' \
+    'bootstrap: to run setup yourself: cd repo && claude "/setup-matt-pocock-skills"')" ]
+  [ "$(sessions)" = "" ]
+}
+
+@test "in a Target repo whose CLAUDE.md has an Agent skills section, bootstrap skips setup and says how to run it yourself" {
+  requirements_present
+  git_repo repo
+  printf '%s\n' "# CLAUDE.md" "" "## Agent skills" "" "### Issue tracker" > repo/CLAUDE.md
+
+  run -0 bootstrap repo
+
+  [ "$output" = "$(printf '%s\n' \
+    'bootstrap: skipping setup: repo/CLAUDE.md already has a "## Agent skills" section' \
+    'bootstrap: to run setup yourself: cd repo && claude "/setup-matt-pocock-skills"')" ]
+  [ "$(sessions)" = "" ]
+}
+
+@test "a failed setup session stops the Bootstrap with a non-zero exit and a clear message" {
+  fake_homebrew
+  has_git
+  has_node
+  has_gh
+  has_claude 'exit 1'
+  git_repo repo
+
+  run -1 bootstrap repo
+
+  [ "$output" = 'bootstrap: setup failed: claude "/setup-matt-pocock-skills" exited with status 1' ]
+}
+
+@test "setup runs after every other step, so its session finds what the run installed" {
+  fake_homebrew
+  has_git
+  has_node
+  gh_bottle
+  # The setup skill uses gh, which this run installs.
+  has_claude 'gh --version > /dev/null'
+  git_repo repo
+
+  run -0 bootstrap repo --yes
+
+  [ "$(brew_changes)" = "brew install gh" ]
+  [ -n "$(sessions)" ]
+}
+
+@test "a step that fails before setup stops the run, so no setup session starts" {
+  fake_homebrew
+  has_git
+  has_node
+  has_claude # but no bottle for gh, so installing gh fails
+  git_repo repo
+
+  run -1 bootstrap repo --yes
+
+  [ "$(sessions)" = "" ]
 }
