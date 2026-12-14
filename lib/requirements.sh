@@ -159,6 +159,20 @@ install_claude_code() {
   PATH=$HOME/.local/bin:$PATH
 }
 
+requirement_shellcheck() {
+  req_label=shellcheck
+  req_commands=shellcheck
+  req_version='^version: ([0-9]+(\.[0-9]+)*)'
+  req_formula=shellcheck
+}
+
+requirement_bats_core() {
+  req_label=bats-core
+  req_commands=bats
+  req_version='^Bats ([0-9]+(\.[0-9]+)*)'
+  req_formula=bats-core
+}
+
 # Ensuring Requirements --------------------------------------------------------
 
 # ensure_requirements --ask|--yes REQUIREMENT...
