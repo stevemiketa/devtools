@@ -16,25 +16,29 @@ REPO=$(cd "$BATS_TEST_DIRNAME/.." && pwd -P)
 
 # Point HOME at an empty temporary folder and PATH at the fakes folder plus
 # the system folders, so nothing installed on the real machine (Homebrew,
-# nvm, ~/bin, ...) is visible. The login shell is zsh, whatever the
-# developer's own is; a test sets SHELL to try another. Runs each test from a
-# temporary folder.
+# nvm, ~/bin, ...) is visible. Wherever devtools looks for a Homebrew that
+# isn't on PATH, it looks in $BREW_PREFIX, a sandbox folder, instead of
+# Homebrew's own prefixes (DEVTOOLS_HOMEBREW_PREFIXES). The login shell is
+# zsh, whatever the developer's own is; a test sets SHELL to try another.
+# Runs each test from a temporary folder.
 setup_sandbox() {
   export HOME="$BATS_TEST_TMPDIR/home"
   export SHELL=/bin/zsh
   FAKES="$BATS_TEST_TMPDIR/fakes"
   CALLS="$BATS_TEST_TMPDIR/calls"
-  mkdir -p "$HOME" "$FAKES" "$CALLS"
+  BREW_PREFIX="$BATS_TEST_TMPDIR/homebrew"
+  export DEVTOOLS_HOMEBREW_PREFIXES="$BREW_PREFIX"
+  mkdir -p "$HOME" "$FAKES"
   export PATH="$FAKES:/usr/bin:/bin:/usr/sbin:/sbin"
   cd "$BATS_TEST_TMPDIR" || return
 }
 
 # fake NAME [SCRIPT]
 #
-# Put a fake NAME executable first on PATH. Every call is recorded (see
-# `calls`), then SCRIPT runs as the fake's body with the call's arguments in
-# "$@". SCRIPT is bash; it scripts the output and exit status, and defaults
-# to succeeding silently:
+# Put a fake NAME executable first on PATH. Every call is recorded in one
+# call log shared by all fakes, $CALLS (see `calls`), then SCRIPT runs as the
+# fake's body with the call's arguments in "$@". SCRIPT is bash; it scripts
+# the output and exit status, and defaults to succeeding silently:
 #
 #   fake brew
 #   fake brew 'exit 1'
@@ -55,7 +59,7 @@ fake_in() {
   mkdir -p "$1"
   cat > "$1/$2" <<EOF
 #!/bin/bash
-printf '%s\n' "$2 \$*" >> "$CALLS/$2"
+printf '%s\n' "$2 \$*" >> "$CALLS"
 ${3:-}
 EOF
   chmod +x "$1/$2"
@@ -87,11 +91,19 @@ hide() {
 # commands linked into $BREW_PREFIX/bin. It answers --version, --prefix and
 # --cellar. `brew install FORMULA` and `brew upgrade FORMULA` replace FORMULA
 # in the Cellar with its bottle (see `bottle`), and fail the way the real one
-# does when FORMULA has none.
+# does when FORMULA has none. `brew shellenv` prints what the real one prints
+# for bash (Library/Homebrew/cmd/shellenv.sh): nothing when PATH already
+# starts with Homebrew's bin and sbin, otherwise exports that put them first.
 fake_homebrew() {
-  BREW_PREFIX=$BATS_TEST_TMPDIR/homebrew
-  mkdir -p "$BREW_PREFIX/Cellar" "$BATS_TEST_TMPDIR/bottles"
-  fake_in "$BREW_PREFIX/bin" brew '
+  lay_out_homebrew "$BREW_PREFIX"
+  PATH=$BREW_PREFIX/bin:$PATH
+}
+
+# lay_out_homebrew PREFIX: lay out the fake Homebrew at PREFIX, a folder in
+# $BATS_TEST_TMPDIR, without putting it on PATH.
+lay_out_homebrew() {
+  mkdir -p "$1/Cellar" "$BATS_TEST_TMPDIR/bottles"
+  fake_in "$1/bin" brew '
 prefix=${0%/bin/brew}
 pour() {
   local bottle version command
@@ -116,8 +128,30 @@ case $1 in
     shift
     for formula in "$@"; do pour "$formula" || exit 1; done
     ;;
+  shellenv)
+    [[ "$PATH:" != "$prefix/bin:$prefix/sbin:"* ]] || exit 0
+    cat <<SHELLENV
+export HOMEBREW_PREFIX="$prefix";
+export HOMEBREW_CELLAR="$prefix/Cellar";
+export HOMEBREW_REPOSITORY="$prefix/Homebrew";
+export PATH="$prefix/bin:$prefix/sbin\${PATH+:\$PATH}";
+export INFOPATH="$prefix/share/info:\${INFOPATH:-}";
+SHELLENV
+    ;;
 esac'
-  PATH=$BREW_PREFIX/bin:$PATH
+}
+
+# homebrew_installer: serve Homebrew's official installer for a fake curl
+# (see `serve`). Run with bash, it installs the fake Homebrew (see
+# fake_homebrew) at $BREW_PREFIX but leaves PATH alone, like the real one.
+# Each run is recorded as a call of homebrew-installer (see `calls`), with
+# the NONINTERACTIVE it ran with: the real one runs unattended when it's 1.
+homebrew_installer() {
+  local download=$BATS_TEST_TMPDIR/homebrew-download
+  lay_out_homebrew "$download"
+  serve https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh "
+printf '%s\n' \"homebrew-installer NONINTERACTIVE=\${NONINTERACTIVE-}\" >> '$CALLS'
+[ -e '$BREW_PREFIX' ] || mv '$download' '$BREW_PREFIX'"
 }
 
 # formula FORMULA VERSION NAME [SCRIPT]: FORMULA is installed in the fake
@@ -145,12 +179,44 @@ brew_changes() {
   done
 }
 
-# calls NAME: print each recorded call of the fake NAME, one per line, as
-# "NAME ARG...". Prints nothing when it was never called.
+# serve URL CONTENT: serve CONTENT at URL, for a fake curl to download as
+# `curl -fsSL URL` does. Like the real one with -f, the fake curl fails on
+# any URL that isn't served.
+serve() {
+  local file=$BATS_TEST_TMPDIR/web/${1#*://}
+  mkdir -p "${file%/*}"
+  printf '%s\n' "$2" >"$file"
+  fake curl "web='$BATS_TEST_TMPDIR/web'"'
+url=${!#}
+if [ -f "$web/${url#*://}" ]; then
+  cat "$web/${url#*://}"
+else
+  echo "curl: (22) The requested URL returned error: 404" >&2
+  exit 22
+fi'
+}
+
+# calls [NAME...]: print each recorded call of the fakes NAME..., or of every
+# fake when no NAME is given, in the order they were made, one per line, as
+# "NAME ARG...". Prints nothing when none was called.
 calls() {
-  if [ -f "$CALLS/$1" ]; then
-    cat "$CALLS/$1"
-  fi
+  local call name
+  [ -f "$CALLS" ] || return 0
+  while IFS= read -r call; do
+    if [ $# -eq 0 ]; then
+      printf '%s\n' "$call"
+    fi
+    for name in "$@"; do
+      if [ "${call%% *}" = "$name" ]; then
+        printf '%s\n' "$call"
+      fi
+    done
+  done <"$CALLS"
+}
+
+# forget_calls: forget every call recorded so far, as before a re-run.
+forget_calls() {
+  rm -f "$CALLS"
 }
 
 # has_line TEXT: the last `run` printed TEXT as one whole line, among others.
