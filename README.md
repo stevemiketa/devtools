@@ -39,7 +39,7 @@ cd devtools
 - puts `~/bin` first on `PATH`;
 - runs `brew shellenv` with the `brew` on `PATH`, or else with the one in `/opt/homebrew/bin`, `/usr/local/bin` or `/home/linuxbrew/.linuxbrew/bin`, so a new shell finds a Homebrew that `bootstrap` just installed;
 - adds `~/.local/bin`, where Claude Code installs, once that folder exists;
-- removes repeated `PATH` entries.
+- keeps one copy of each `PATH` entry it or `brew shellenv` adds. Entries you repeated in your own `PATH` stay as they are.
 
 Open a new shell to pick these up. Running `./install` again is safe, and prints nothing when there's nothing to change.
 
