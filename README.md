@@ -164,7 +164,7 @@ Which source a skill came from is read from the `skills` CLI's global lock: `~/.
 ./check --yes    # install missing Requirements without asking
 ```
 
-`./check` ensures its own Requirements (Homebrew, shellcheck 0.11 or later, and bats-core 1.5 or later) with the same single confirmation as `bootstrap`, and doesn't ask when `CI` is set. Then it lints the scripts and tests with shellcheck and runs the tests with `bats test`.
+`./check` ensures its own Requirements, shellcheck 0.11 or later and bats-core 1.5 or later, with the same single confirmation as `bootstrap`, and doesn't ask when `CI` is set. They're installed through Homebrew, so when one is missing, Homebrew is ensured too, first. With both present, `./check` doesn't need Homebrew at all. Then it lints the scripts and tests with shellcheck and runs the tests with `bats test`.
 
 The tests run the real entry points (`./install`, `./check` and `bin/bootstrap`) the way a user would, and never touch your machine. `HOME` is a temporary folder, Target repos are temporary git repos, and external commands such as `brew`, `npx`, `claude`, `curl`, `sudo` and `uname` are fakes on a temporary `PATH`. `test/helpers.bash` is the harness. The zsh startup test is skipped when zsh isn't installed.
 
@@ -184,6 +184,6 @@ CI ([`.github/workflows/check.yml`](.github/workflows/check.yml)) runs `make che
 | `install`, `check` | install and uninstall; lint and test |
 | `test/` | the bats tests |
 
-- **Add a Requirement:** define `requirement_<name>` in `lib/requirements.sh`, then list it, as `name` or `'name>=VERSION'`, in the Tool's `REQUIREMENTS`.
+- **Add a Requirement:** define `requirement_<name>` in `lib/requirements.sh`, then list it, as `name` or `'name>=VERSION'`, in the Tool's `REQUIREMENTS`. A Requirement installed with a Homebrew formula brings Homebrew in when it's missing, whether or not the Tool lists Homebrew.
 - **Add a Skill source:** add its GitHub `owner/repo` to `SKILL_SOURCES` in `bin/bootstrap`.
 - **Add a Tool:** put an executable in `bin/`, and run `./install` again to Install it.

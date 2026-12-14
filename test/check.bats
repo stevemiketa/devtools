@@ -108,15 +108,39 @@ work() {
   [ "$(work bats)" = "bats test" ]
 }
 
-@test "check ensures Homebrew too, since it installs the other Requirements" {
+@test "with shellcheck and bats-core present and no Homebrew, check needs no Homebrew, so it installs nothing and asks nothing, then lints and tests" {
+  hide brew
+  # As from a version manager or the distro's packages, not Homebrew.
+  fake shellcheck "$SHELLCHECK"
+  fake bats "$BATS"
+
+  run -0 check </dev/null
+
+  [ "$output" = "" ]
+  [ -n "$(work shellcheck)" ]
+  [ "$(work bats)" = "bats test" ]
+}
+
+@test "check ensures Homebrew first when it has to install a Requirement through it" {
   hide brew
   # Whether Homebrew can be installed depends on the machine, so pin one
   # where it can.
   fake uname 'case $1 in -s) echo Darwin ;; -m) echo arm64 ;; esac'
+  fake sudo
+  homebrew_installer
+  shellcheck_bottle
+  bats_bottle
 
-  run -1 check <<<n
+  run -0 check <<<y
 
-  has_line "check: missing Requirements to install: Homebrew, shellcheck 0.11 or later, bats-core 1.5 or later"
+  [ "$output" = "$(printf '%s\n' \
+    "check: missing Requirements to install: Homebrew, shellcheck 0.11 or later, bats-core 1.5 or later" \
+    "check: continue? [y/N] y" \
+    "check: installing Homebrew" \
+    "check: installing shellcheck" \
+    "check: installing bats-core")" ]
+  [ "$(calls homebrew-installer)" = "homebrew-installer NONINTERACTIVE=1" ]
+  [ "$(brew_changes)" = "$(printf '%s\n' "brew install shellcheck" "brew install bats-core")" ]
 }
 
 @test "on an unsupported operating system, check stops before asking, installing, linting or testing, even with Homebrew" {

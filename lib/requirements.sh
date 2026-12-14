@@ -20,7 +20,9 @@
 #                 the one whose version is read.
 #   req_version   a regex for the version in that command's `--version`
 #                 output, tried on each line; its first group is the version
-#   req_formula   the Homebrew formula that installs it, with `brew install`
+#   req_formula   the Homebrew formula that installs it, with `brew install`.
+#                 Homebrew is then ensured first, when this is missing,
+#                 whether or not the Tool declares it.
 #   req_install   or instead, a function that installs it, and puts its
 #                 commands on PATH
 #   req_installable  optionally, a function that stops the Tool, through
@@ -170,7 +172,8 @@ requirement_bats_core() {
 
 # ensure_requirements --ask|--yes REQUIREMENT...
 #
-# Check every REQUIREMENT without changing anything. List the missing ones
+# Check every REQUIREMENT without changing anything, plus Homebrew when a
+# missing one installs through it (see req_formula). List the missing ones
 # and the too-old ones that Homebrew installed, then ask once whether to
 # continue (--ask) or don't ask (--yes). Then, in order, check each of them
 # again and act on what's found by then: install it when it's missing,
@@ -182,15 +185,18 @@ requirement_bats_core() {
 # when a too-old Requirement wasn't installed by Homebrew.
 ensure_requirements() {
   local confirm=$1 requirement planned missing="" too_old="" action formula
+  local homebrew_declared="" homebrew_needed=""
   shift
   ensure_supported_platform
   planned=()
   for requirement in "$@"; do
     check_requirement "$requirement"
+    [ "$req_name" != homebrew ] || homebrew_declared=1
     case $req_state in
       present) continue ;;
       missing)
         [ -z "$req_installable" ] || "$req_installable"
+        [ -z "$req_formula" ] || homebrew_needed=1
         missing="$missing${missing:+, }$(describe_requirement)"
         ;;
       too-old)
@@ -200,6 +206,16 @@ ensure_requirements() {
     esac
     planned+=("$requirement")
   done
+  # Homebrew installs the Requirements that have a formula. A Tool that
+  # doesn't declare it gets it anyway, first, when one of those is missing.
+  if [ -n "$homebrew_needed" ] && [ -z "$homebrew_declared" ]; then
+    check_requirement homebrew
+    if [ "$req_state" = missing ]; then
+      "$req_installable"
+      missing="$(describe_requirement), $missing"
+      planned=(homebrew "${planned[@]}")
+    fi
+  fi
   [ ${#planned[@]} -gt 0 ] || return 0
 
   [ -z "$missing" ] || info "missing Requirements to install: $missing"
