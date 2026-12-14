@@ -166,10 +166,20 @@ in_store() {
   "$(skills_cli)" --yes skills@1.10.1 add "$1" -g -a codex --skill "${@:2}" -y >/dev/null
 }
 
-# offline: the fake GitHub can't be reached, so the skills CLI can't clone a
-# Skill source to list or Install its skills.
+# offline [--after-listing]: the fake GitHub can't be reached, so the skills
+# CLI can't clone a Skill source to list or Install its skills. With
+# --after-listing, it goes offline only once a source has been listed.
 offline() {
-  touch "$BATS_TEST_TMPDIR/offline"
+  if [ "${1:-}" = --after-listing ]; then
+    touch "$BATS_TEST_TMPDIR/offline-after-listing"
+  else
+    touch "$BATS_TEST_TMPDIR/offline"
+  fi
+}
+
+# online: the fake GitHub can be reached again.
+online() {
+  rm -f "$BATS_TEST_TMPDIR/offline" "$BATS_TEST_TMPDIR/offline-after-listing"
 }
 
 # npx_runs_skills: the script for a fake npx (see `fake`) that runs
@@ -238,6 +248,9 @@ if [ -n "$list" ]; then
     printf '%s\n%s    %s%s%s\n%s\n%s      The %s skill.\n' "$bar" "$bar" "$on" "$name" "$off" "$bar" "$bar" "$name"
   done
   printf '\n%s\n└  Use --skill <name> to install specific skills\n\n' "$bar"
+  if [ -e "$sandbox/offline-after-listing" ]; then
+    mv "$sandbox/offline-after-listing" "$sandbox/offline"
+  fi
   exit 0
 fi
 

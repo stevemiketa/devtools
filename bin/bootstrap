@@ -22,6 +22,8 @@ DEVTOOLS_ROOT=$(cd "$(dirname "$self")/.." && pwd -P)
 . "$DEVTOOLS_ROOT/lib/messages.sh"
 # shellcheck source=lib/requirements.sh
 . "$DEVTOOLS_ROOT/lib/requirements.sh"
+# shellcheck source=lib/skills.sh
+. "$DEVTOOLS_ROOT/lib/skills.sh"
 
 # The Bootstrap's Requirements, in the order they are installed. Each is
 # defined in lib/requirements.sh. NAME>=VERSION accepts VERSION or later.
@@ -31,6 +33,14 @@ REQUIREMENTS=(
   'node>=22.20' # brings npx; the skills CLI's minimum
   gh            # Matt Pocock's skills use it for GitHub issues
   claude-code   # runs the setup skill
+)
+
+# The Skill sources: the published collections of skills that the Bootstrap
+# Installs into the Skill store, all of each one's skills. Each is a GitHub
+# owner/repo, spelled as GitHub spells it, because that's how the skills CLI
+# records where a skill came from.
+SKILL_SOURCES=(
+  mattpocock/skills
 )
 
 USAGE="usage: bootstrap [TARGET] [--yes]"
@@ -52,6 +62,7 @@ main() {
   # The steps, in order.
   validate_target "$target"
   ensure_requirements "$confirm" "${REQUIREMENTS[@]}"
+  install_skills "${SKILL_SOURCES[@]}"
 }
 
 # validate_target TARGET: refuse a TARGET that isn't a git repository. git
