@@ -169,12 +169,48 @@ requirements_present() {
 
 @test "bootstrap refuses a target that isn't a git repository, before checking any Requirement" {
   requirements_present
-  mkdir plain
+  mkdir -p plain/sub
 
   run -1 bootstrap plain
-
   [ "$output" = "bootstrap: plain is not a git repository" ]
+
+  run -1 bootstrap plain/sub
+  [ "$output" = "bootstrap: plain/sub is not a git repository" ]
+
+  run -1 bootstrap missing
+  [ "$output" = "bootstrap: missing is not a git repository" ]
+
   [ -z "$(calls)" ]
+}
+
+@test "from a folder inside a git repository, bootstrap with no argument targets the repository's top folder" {
+  requirements_present
+  git_repo repo
+  mkdir -p repo/src/lib
+  top=$(cd repo && pwd -P)
+  cd repo/src/lib
+
+  run -0 bootstrap
+
+  [ "$(readlink "$top/.claude/skills/tdd")" = "$HOME/.agents/skills/tdd" ]
+  [ ! -e "$top/src/lib/.claude" ]
+  [ "$(sessions)" = "in $top: claude /setup-matt-pocock-skills" ]
+}
+
+@test "bootstrap PATH, with PATH a folder inside a git worktree, targets the worktree's top folder, where .git is a file" {
+  requirements_present
+  git_repo main
+  command -p git -C main -c user.name=Test -c user.email=test@example.com -c commit.gpgsign=false \
+    commit -q --allow-empty -m init
+  command -p git -C main worktree add -q ../worktree
+  mkdir -p worktree/src
+  top=$(cd worktree && pwd -P)
+
+  run -0 bootstrap worktree/src
+
+  [ "$(readlink "$top/.claude/skills/tdd")" = "$HOME/.agents/skills/tdd" ]
+  [ ! -e "$top/src/.claude" ]
+  [ "$(sessions)" = "in $top: claude /setup-matt-pocock-skills" ]
 }
 
 @test "with no argument, bootstrap targets the current directory" {

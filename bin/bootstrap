@@ -50,7 +50,7 @@ SKILL_SOURCES=(
 USAGE="usage: bootstrap [TARGET] [--yes]"
 
 main() {
-  local target="" confirm=--ask arg
+  local target="" confirm=--ask arg top
   for arg in "$@"; do
     case $arg in
       --yes) confirm=--yes ;;
@@ -63,8 +63,10 @@ main() {
   done
   target=${target:-$PWD}
 
-  # The steps, in order.
-  validate_target "$target"
+  # The steps, in order. The Target repo is the git repository that TARGET
+  # is in, so any folder inside it will do.
+  top=$(repo_top "$target") || die "$target is not a git repository"
+  target=$top
   ensure_requirements "$confirm" "${REQUIREMENTS[@]}"
   install_skills "${SKILL_SOURCES[@]}"
   link_skills "$target" "${SKILL_SOURCES[@]}"
@@ -73,11 +75,23 @@ main() {
   run_setup "$target"
 }
 
-# validate_target TARGET: refuse a TARGET that isn't a git repository. git
-# itself may be missing until the Requirements are ensured, so look for .git
-# rather than asking git.
-validate_target() {
-  [ -e "$1/.git" ] || die "$1 is not a git repository"
+# repo_top PATH: print the top folder of the git repository that PATH is in:
+# PATH itself, as given, when it holds .git (a folder, or a file in a git
+# worktree), or else the nearest folder above it that does. Fails when PATH
+# isn't in a git repository. git may be missing until the Requirements are
+# ensured, so this looks for .git rather than asking git.
+repo_top() {
+  local dir
+  if [ -e "$1/.git" ]; then
+    printf '%s\n' "$1"
+    return
+  fi
+  dir=$(CDPATH='' cd -- "$1" 2>/dev/null && pwd) || return 1
+  while [ ! -e "$dir/.git" ]; do
+    [ -n "$dir" ] || return 1
+    dir=${dir%/*}
+  done
+  printf '%s\n' "${dir:-/}"
 }
 
 # run_setup TARGET: run the skills' setup in TARGET, in an interactive Claude

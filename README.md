@@ -65,7 +65,7 @@ The `~/bin` links point at the clone where it is now. Before moving or deleting 
 bootstrap [TARGET] [--yes]
 ```
 
-`TARGET` is the Target repo, and defaults to the current directory. It must be the top folder of a git repository: the one holding `.git`, which is a file in a git worktree. `bootstrap` refuses anything else before it checks or installs anything.
+`TARGET` names the Target repo, and defaults to the current directory. It can be any folder inside a git repository: `bootstrap` works on the repository's top folder, the nearest one at or above `TARGET` that holds `.git` (a file in a git worktree). It refuses a folder outside any git repository before it checks or installs anything.
 
 `--yes` skips the one confirmation before installing or upgrading Requirements. Nothing else changes: `sudo` may still ask for your password when Homebrew is installed, and setup still opens an interactive Claude Code session.
 
