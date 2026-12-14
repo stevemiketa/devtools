@@ -16,40 +16,41 @@ SKILL_STORE=$HOME/.agents/skills
 # already in the store: one the skills CLI didn't Install from that source is
 # left alone, with a warning.
 install_skills() {
-  local source listing line name found held missing list
+  local source listing line name listed_any installed_from_source missing names
   # A skill's line in the CLI's listing: its name, in the CLI's own alphabet
   # for skill names. NO_COLOR keeps colour codes out of it, which the CLI
   # otherwise adds when CI is set, even with its output captured.
   local name_line='^│    ([a-z0-9._-]+)$'
   for source in "$@"; do
-    found="" missing=() list=""
+    listed_any="" missing=()
     # The CLI prints its errors on stdout, along with the listing.
     if ! listing=$(NO_COLOR=1 npx --yes "$SKILLS_CLI" add "$source" --list); then
       printf '%s\n' "$listing" >&2
       die "couldn't list the skills in $source"
     fi
-    held=$(skills_in_store "$source")
+    installed_from_source=$(skills_in_store "$source")
     while IFS= read -r line; do
       [[ $line =~ $name_line ]] || continue
-      name=${BASH_REMATCH[1]} found=1
-      if is_line_of "$name" "$held"; then
+      name=${BASH_REMATCH[1]} listed_any=1
+      if is_line_of "$name" "$installed_from_source"; then
         continue
       elif [ -e "$SKILL_STORE/$name" ]; then
         warn "$SKILL_STORE/$name wasn't installed from $source, so it's left alone"
         continue
       fi
       missing+=("$name")
-      list="$list${list:+, }$name"
     done <<<"$listing"
     # The CLI fails when a source has no skills, so a listing without any
     # names is one printed in a way this can't read, such as with FORCE_COLOR.
-    if [ -z "$found" ]; then
+    if [ -z "$listed_any" ]; then
       printf '%s\n' "$listing" >&2
       die "found no skill names in the skills CLI's listing of $source"
     fi
     [ ${#missing[@]} -gt 0 ] || continue
 
-    info "installing skills from $source: $list"
+    # Skill names have no spaces (see name_line).
+    names=${missing[*]}
+    info "installing skills from $source: ${names// /, }"
     npx --yes "$SKILLS_CLI" add "$source" -g -a codex --skill "${missing[@]}" -y ||
       die "installing skills from $source failed"
   done
@@ -128,7 +129,7 @@ is_store_link() {
 skills_in_store() {
   local lock line name="" in_skills=""
   local skills_start='^  "skills": \{$' entry='^    "([a-z0-9._-]+)": \{$'
-  local from='^      "source": "([^"]*)",?$'
+  local source_field='^      "source": "([^"]*)",?$'
   # Where the CLI keeps its global lock.
   if [ -n "${XDG_STATE_HOME:-}" ]; then
     lock=$XDG_STATE_HOME/skills/.skill-lock.json
@@ -144,7 +145,7 @@ skills_in_store() {
     case $line in "  }"*) break ;; esac
     if [[ $line =~ $entry ]]; then
       name=${BASH_REMATCH[1]}
-    elif [[ $line =~ $from ]] && [ -n "$name" ] && [ -d "$SKILL_STORE/$name" ] &&
+    elif [[ $line =~ $source_field ]] &&[ -n "$name" ] && [ -d "$SKILL_STORE/$name" ] &&
       is_one_of "${BASH_REMATCH[1]}" "$@"; then
       printf '%s\n' "$name"
     fi
