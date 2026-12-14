@@ -171,7 +171,7 @@ CI ([`.github/workflows/check.yml`](.github/workflows/check.yml)) runs `make che
 
 | Path | What |
 |---|---|
-| `bin/` | the Tools; `./install` links each into `~/bin` |
+| `bin/` | the Tools; `./install` Installs each into `~/bin` |
 | `lib/requirements.sh` | one definition per Requirement, and `ensure_requirements` |
 | `lib/skills.sh` | Installing into the Skill store, Linking, and the pinned `skills` CLI version |
 | `lib/messages.sh` | the `info`, `warn` and `die` messages every Tool prints, and its `continue? [y/N]` question (`ask`) |
@@ -182,4 +182,4 @@ CI ([`.github/workflows/check.yml`](.github/workflows/check.yml)) runs `make che
 
 - **Add a Requirement:** define `requirement_<name>` in `lib/requirements.sh`, then list it, as `name` or `'name>=VERSION'`, in the Tool's `REQUIREMENTS`.
 - **Add a Skill source:** add its GitHub `owner/repo` to `SKILL_SOURCES` in `bin/bootstrap`.
-- **Add a Tool:** put an executable in `bin/`, and run `./install` again to link it.
+- **Add a Tool:** put an executable in `bin/`, and run `./install` again to Install it.

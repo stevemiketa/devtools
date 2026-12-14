@@ -18,7 +18,8 @@ is_devtools_link() {
   [ -L "$1" ] && [ "$(readlink "$1")" = "$2" ]
 }
 
-# Link every Tool in bin/ into ~/bin. Entries that aren't ours are left alone.
+# Install every Tool in bin/ into ~/bin, as a link to it in this clone.
+# Entries that aren't ours are left alone.
 install_tools() {
   local tool link
   mkdir -p "$HOME/bin"
@@ -30,7 +31,7 @@ install_tools() {
       warn "$link is not a devtools link, so it was left alone"
     else
       ln -s "$tool" "$link"
-      info "linked $link"
+      info "installed $link"
     fi
   done
 }
