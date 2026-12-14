@@ -1,0 +1,128 @@
+#!/usr/bin/env bats
+# ./check (make check): ensure the Requirements of developing devtools, then
+# lint and test.
+
+load helpers.bash
+
+setup() {
+  setup_sandbox
+  # Both Requirements of developing devtools start missing, even where the
+  # system has its own copy, such as shellcheck on GitHub's Ubuntu runner.
+  hide shellcheck bats
+  # Run as on a developer's machine, even when CI runs the tests.
+  unset CI
+}
+
+check() {
+  "$REPO/check" "$@"
+}
+
+# The fakes print each command's real `--version` output, and otherwise
+# succeed silently, as when lint and the tests pass.
+SHELLCHECK='case $1 in --version) printf "%s\n" "ShellCheck - shell script analysis tool" "version: 0.11.0" "license: GNU General Public License, version 3" "website: https://www.shellcheck.net" ;; esac'
+BATS='case $1 in --version) echo "Bats 1.13.0" ;; esac'
+
+# Bottles of shellcheck and bats-core for the fake Homebrew to install.
+shellcheck_bottle() { bottle shellcheck 0.11.0 shellcheck "$SHELLCHECK"; }
+bats_bottle() { bottle bats-core 1.13.0 bats "$BATS"; }
+
+# work NAME: print each recorded call of the fake NAME that did some work,
+# leaving out calls that only asked for its version.
+work() {
+  calls "$1" | while IFS= read -r call; do
+    [ "$call" = "$1 --version" ] || echo "$call"
+  done
+}
+
+@test "with shellcheck and bats-core missing, check lists them, asks once, installs them through Homebrew, then lints and tests" {
+  fake_homebrew
+  shellcheck_bottle
+  bats_bottle
+
+  run -0 check <<<y
+
+  [ "$output" = "$(printf '%s\n' \
+    "check: missing Requirements to install: shellcheck, bats-core 1.5 or later" \
+    "check: continue? [y/N] y" \
+    "check: installing shellcheck" \
+    "check: installing bats-core")" ]
+  [ "$(brew_changes)" = "$(printf '%s\n' "brew install shellcheck" "brew install bats-core")" ]
+  [ -n "$(work shellcheck)" ]
+  [ "$(work bats)" = "bats test" ]
+}
+
+@test "declining installs nothing, and check stops before lint and tests" {
+  fake_homebrew
+  shellcheck_bottle
+  bats_bottle
+
+  run -1 check <<<n
+
+  [ "$output" = "$(printf '%s\n' \
+    "check: missing Requirements to install: shellcheck, bats-core 1.5 or later" \
+    "check: continue? [y/N] n" \
+    "check: stopped without installing anything")" ]
+  [ "$(brew_changes)" = "" ]
+  [ "$(work shellcheck)$(work bats)" = "" ]
+}
+
+@test "check --yes installs the missing Requirements without asking" {
+  fake_homebrew
+  shellcheck_bottle
+  bats_bottle
+
+  run -0 check --yes </dev/null
+
+  [ "$output" = "$(printf '%s\n' \
+    "check: missing Requirements to install: shellcheck, bats-core 1.5 or later" \
+    "check: installing shellcheck" \
+    "check: installing bats-core")" ]
+  [ "$(brew_changes)" = "$(printf '%s\n' "brew install shellcheck" "brew install bats-core")" ]
+}
+
+@test "in CI, check installs only what's missing, without asking" {
+  export CI=true
+  fake_homebrew
+  # As on GitHub's Ubuntu runner: shellcheck comes with the system, bats-core doesn't.
+  fake shellcheck "$SHELLCHECK"
+  bats_bottle
+
+  run -0 check </dev/null
+
+  [ "$output" = "$(printf '%s\n' \
+    "check: missing Requirements to install: bats-core 1.5 or later" \
+    "check: installing bats-core")" ]
+  [ "$(brew_changes)" = "brew install bats-core" ]
+}
+
+@test "with shellcheck and bats-core present, check installs nothing and asks nothing, then lints and tests" {
+  fake_homebrew
+  formula shellcheck 0.11.0 shellcheck "$SHELLCHECK"
+  formula bats-core 1.13.0 bats "$BATS"
+
+  run -0 check </dev/null
+
+  [ "$output" = "" ]
+  [ "$(brew_changes)" = "" ]
+  [ -n "$(work shellcheck)" ]
+  [ "$(work bats)" = "bats test" ]
+}
+
+@test "check ensures Homebrew too, since it installs the other Requirements" {
+  hide brew
+
+  run -1 check <<<n
+
+  has_line "check: missing Requirements to install: Homebrew, shellcheck, bats-core 1.5 or later"
+}
+
+@test "check refuses an unknown option, before checking any Requirement" {
+  fake_homebrew
+  formula shellcheck 0.11.0 shellcheck "$SHELLCHECK"
+  formula bats-core 1.13.0 bats "$BATS"
+
+  run -1 check --bogus
+
+  [ "$output" = "check: usage: ./check [--yes]" ]
+  [ -z "$(ls "$CALLS")" ]
+}
