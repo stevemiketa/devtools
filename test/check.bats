@@ -42,7 +42,7 @@ work() {
   run -0 check <<<y
 
   [ "$output" = "$(printf '%s\n' \
-    "check: missing Requirements to install: shellcheck, bats-core 1.5 or later" \
+    "check: missing Requirements to install: shellcheck 0.11 or later, bats-core 1.5 or later" \
     "check: continue? [y/N] y" \
     "check: installing shellcheck" \
     "check: installing bats-core")" ]
@@ -59,7 +59,7 @@ work() {
   run -1 check <<<n
 
   [ "$output" = "$(printf '%s\n' \
-    "check: missing Requirements to install: shellcheck, bats-core 1.5 or later" \
+    "check: missing Requirements to install: shellcheck 0.11 or later, bats-core 1.5 or later" \
     "check: continue? [y/N] n" \
     "check: stopped without installing anything")" ]
   [ "$(brew_changes)" = "" ]
@@ -74,7 +74,7 @@ work() {
   run -0 check --yes </dev/null
 
   [ "$output" = "$(printf '%s\n' \
-    "check: missing Requirements to install: shellcheck, bats-core 1.5 or later" \
+    "check: missing Requirements to install: shellcheck 0.11 or later, bats-core 1.5 or later" \
     "check: installing shellcheck" \
     "check: installing bats-core")" ]
   [ "$(brew_changes)" = "$(printf '%s\n' "brew install shellcheck" "brew install bats-core")" ]
@@ -113,7 +113,7 @@ work() {
 
   run -1 check <<<n
 
-  has_line "check: missing Requirements to install: Homebrew, shellcheck, bats-core 1.5 or later"
+  has_line "check: missing Requirements to install: Homebrew, shellcheck 0.11 or later, bats-core 1.5 or later"
 }
 
 @test "check refuses an unknown option, before checking any Requirement" {

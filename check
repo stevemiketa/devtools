@@ -16,9 +16,9 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 # The Requirements of developing devtools. Each is defined in
 # lib/requirements.sh. NAME>=VERSION accepts VERSION or later.
 REQUIREMENTS=(
-  homebrew         # installs the other Requirements
-  shellcheck       # lint
-  'bats-core>=1.5' # the tests; test/helpers.bash needs 1.5
+  homebrew           # installs the other Requirements
+  'shellcheck>=0.11' # lint; older ones don't know bats' $stderr
+  'bats-core>=1.5'   # the tests; test/helpers.bash needs 1.5
 )
 
 case "$*" in
