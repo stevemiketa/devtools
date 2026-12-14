@@ -17,11 +17,13 @@ REPO=$(cd "$BATS_TEST_DIRNAME/.." && pwd -P)
 # Point HOME at an empty temporary folder and PATH at the fakes folder plus
 # the system folders, so nothing installed on the real machine (Homebrew,
 # nvm, ~/bin, ...) is visible. The login shell is zsh, whatever the
-# developer's own is; a test sets SHELL to try another. Runs each test from a
-# temporary folder.
+# developer's own is; a test sets SHELL to try another. XDG_STATE_HOME would
+# point outside the sandbox, and colour settings change what the skills CLI
+# prints, so they're unset. Runs each test from a temporary folder.
 setup_sandbox() {
   export HOME="$BATS_TEST_TMPDIR/home"
   export SHELL=/bin/zsh
+  unset XDG_STATE_HOME CI FORCE_COLOR NO_COLOR
   FAKES="$BATS_TEST_TMPDIR/fakes"
   CALLS="$BATS_TEST_TMPDIR/calls"
   mkdir -p "$HOME" "$FAKES" "$CALLS"
@@ -143,6 +145,149 @@ brew_changes() {
       "brew install "* | "brew upgrade "*) echo "$call" ;;
     esac
   done
+}
+
+# publishes SOURCE NAME...: the Skill source SOURCE, a GitHub owner/repo,
+# publishes the skills NAME..., each a folder holding a SKILL.md, in a fake
+# GitHub that the fake skills CLI (see npx_runs_skills) reads.
+publishes() {
+  local name
+  for name in "${@:2}"; do
+    mkdir -p "$BATS_TEST_TMPDIR/github/$1/skills/$name"
+    printf -- '---\nname: %s\ndescription: The %s skill.\n---\n' "$name" "$name" \
+      >"$BATS_TEST_TMPDIR/github/$1/skills/$name/SKILL.md"
+  done
+}
+
+# in_store SOURCE NAME...: SOURCE publishes the skills NAME..., and the Skill
+# store already holds them, Installed from SOURCE by the skills CLI.
+in_store() {
+  publishes "$@"
+  "$(skills_cli)" --yes skills@1.10.1 add "$1" -g -a codex --skill "${@:2}" -y >/dev/null
+}
+
+# offline: the fake GitHub can't be reached, so the skills CLI can't clone a
+# Skill source to list or Install its skills.
+offline() {
+  touch "$BATS_TEST_TMPDIR/offline"
+}
+
+# npx_runs_skills: the script for a fake npx (see `fake`) that runs
+# `npx --yes skills@1.10.1 add ...` with the fake skills CLI:
+#
+#   fake npx "$(npx_runs_skills)"
+npx_runs_skills() {
+  printf 'exec %q "$@"\n' "$(skills_cli)"
+}
+
+# skills_cli: create the fake skills CLI if it isn't there yet, and print its
+# path. It takes npx's arguments, `--yes skills@1.10.1 add SOURCE ...`, and
+# fails on anything else. Like skills@1.10.1, it clones SOURCE from the fake
+# GitHub (see `publishes` and `offline`), then either lists its skills
+# (--list) or Installs the named ones into the Skill store at
+# ~/.agents/skills (-g -a codex --skill NAME... -y), overwriting any already
+# there, and records each one's source in its global lock. Its output and lock
+# follow skills@1.10.1's, captured in a sandbox HOME.
+skills_cli() {
+  local cli=$BATS_TEST_TMPDIR/skills-cli
+  if [ ! -f "$cli" ]; then
+    cat >"$cli" <<'EOF'
+#!/bin/bash
+sandbox=${0%/*}
+case "$1 $2 $3" in
+  "--yes skills@1.10.1 add") shift 3 ;;
+  *) echo "fake npx: unexpected call: npx $*" >&2; exit 1 ;;
+esac
+repo=$1 list="" global="" agent="" yes="" skills=""
+shift
+while [ $# -gt 0 ]; do
+  case $1 in
+    --list) list=1 ;;
+    -g) global=1 ;;
+    -a) agent=$2; shift ;;
+    --skill)
+      # A list option: it takes every word up to the next option.
+      while [ $# -gt 1 ] && [ "${2#-}" = "$2" ]; do skills="$skills $2"; shift; done
+      ;;
+    -y) yes=1 ;;
+    *) echo "fake skills: unexpected argument: $1" >&2; exit 1 ;;
+  esac
+  shift
+done
+
+# Colours, as the CLI picks them when stdout isn't a terminal: skill names
+# when CI or FORCE_COLOR is set and NO_COLOR isn't; its own glyphs whenever
+# FORCE_COLOR is set.
+bar='│' on='' off=''
+if [ -z "$NO_COLOR" ] && [ -n "$CI$FORCE_COLOR" ]; then on=$'\033[36m' off=$'\033[39m'; fi
+if [ -n "$FORCE_COLOR" ]; then bar=$'\033[90m│\033[39m'; fi
+
+printf '\n┌   skills \n%s\n\033[?25l%s\n' "$bar" "$bar"
+printf '◇  Source: https://github.com/%s.git\n\033[?25h\033[?25l%s\n' "$repo" "$bar"
+if [ -e "$sandbox/offline" ] || [ ! -d "$sandbox/github/$repo" ]; then
+  printf '■  Failed to clone repository\n%s  Failed to clone https://github.com/%s.git\n%s\n└  Installation failed\n\n' "$bar" "$repo" "$bar"
+  exit 1
+fi
+published=$sandbox/github/$repo/skills
+printf '◒  Cloning repository…\033[1G\033[J◇  Repository cloned\n\033[?25h\n%s\n' "$bar"
+
+if [ -n "$list" ]; then
+  printf '◇  Available Skills\nGeneral\n'
+  for dir in "$published"/*/; do
+    name=${dir%/} && name=${name##*/}
+    printf '%s\n%s    %s%s%s\n%s\n%s      The %s skill.\n' "$bar" "$bar" "$on" "$name" "$off" "$bar" "$bar" "$name"
+  done
+  printf '\n%s\n└  Use --skill <name> to install specific skills\n\n' "$bar"
+  exit 0
+fi
+
+if [ -z "$global" ] || [ "$agent" != codex ] || [ -z "$yes" ]; then
+  echo "fake skills: only add SOURCE -g -a codex --skill NAME... -y is faked" >&2
+  exit 1
+fi
+store=$HOME/.agents/skills
+if [ -n "$XDG_STATE_HOME" ]; then
+  lock=$XDG_STATE_HOME/skills/.skill-lock.json
+else
+  lock=$HOME/.agents/.skill-lock.json
+fi
+# The lock's entries, one file each, so that the lock can be written whole.
+entries=$sandbox/lock-entries$lock
+[ -f "$lock" ] || rm -rf "$entries"
+mkdir -p "$store" "$entries" "${lock%/*}"
+installed=""
+for name in $skills; do
+  # Names the source doesn't publish are ignored.
+  [ -d "$published/$name" ] || continue
+  rm -rf "${store:?}/$name"
+  cp -R "$published/$name" "$store/$name"
+  printf '    "%s": {\n      "commit": "dc4eb4d7e5e8c7a6720fb10d7823984ad11b49bf",\n      "installedAt": "2026-12-13T22:19:22.993Z",\n      "skillFolderHash": "00b896d811adffad747c7ca30078d909d60c7f93",\n      "skillPath": "skills/%s/SKILL.md",\n      "source": "%s",\n      "sourceType": "github",\n      "sourceUrl": "https://github.com/%s.git",\n      "updatedAt": "2026-12-13T22:19:22.993Z"\n    }' \
+    "$name" "$name" "$repo" "$repo" >"$entries/$name"
+  installed="$installed $name"
+done
+if [ -z "$installed" ]; then
+  printf '■  [SKILLS_NO_MATCHING_SKILLS] No matching skills found for:%s\n' "$skills"
+  exit 1
+fi
+{
+  printf '{\n  "dismissed": {},\n  "skills": {\n'
+  separator=""
+  for entry in "$entries"/*; do
+    printf '%s' "$separator"
+    cat "$entry"
+    separator=$',\n'
+  done
+  printf '\n  },\n  "version": 3\n}\n'
+} >"$lock"
+printf '◇  Installation complete\n%s\n' "$bar"
+for name in $installed; do
+  printf '%s  ✓ %s (copied)\n%s    → ~/.agents/skills/%s\n' "$bar" "$name" "$bar" "$name"
+done
+printf '%s\n└  Done!  Review skills before use; they run with full agent permissions.\n\n' "$bar"
+EOF
+    chmod +x "$cli"
+  fi
+  printf '%s\n' "$cli"
 }
 
 # calls NAME: print each recorded call of the fake NAME, one per line, as

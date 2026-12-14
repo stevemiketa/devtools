@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
-# The Bootstrap: validate the Target repo, then ensure the Requirements.
+# The Bootstrap: validate the Target repo, ensure the Requirements, then
+# Install missing skills into the Skill store.
 
 load helpers.bash
 
@@ -7,6 +8,9 @@ setup() {
   setup_sandbox
   # Every Requirement starts missing, even where the system has its own copy.
   hide brew git node npx gh claude
+  # mattpocock/skills publishes two skills, and the Skill store already holds
+  # both, so there are no skills to Install unless a test says otherwise.
+  in_store mattpocock/skills grill-me tdd
 }
 
 bootstrap() {
@@ -14,12 +18,12 @@ bootstrap() {
 }
 
 # Each of the Bootstrap's Requirements, present at a version it accepts. The
-# fakes print each command's real `--version` output. has_git, has_node and
-# has_gh need fake_homebrew first.
+# fakes print each command's real `--version` output, and npx runs the fake
+# skills CLI. has_git, has_node and has_gh need fake_homebrew first.
 has_git() { formula git 2.54.0 git 'echo "git version 2.54.0"'; }
 has_node() {
   formula node 26.4.0 node 'echo v26.4.0'
-  formula node 26.4.0 npx 'echo 11.17.0'
+  formula node 26.4.0 npx "$(npx_runs_skills)"
 }
 has_gh() {
   formula gh 2.95.0 gh 'echo "gh version 2.95.0 (2026-06-17)"; echo "https://github.com/cli/cli/releases/tag/v2.95.0"'
@@ -35,14 +39,14 @@ has_claude() {
 node_from_nvm() {
   NVM_BIN=$HOME/.nvm/versions/node/v$1/bin
   fake_in "$NVM_BIN" node "echo v$1"
-  fake_in "$NVM_BIN" npx 'echo 10.9.3'
+  fake_in "$NVM_BIN" npx "$(npx_runs_skills)"
   PATH=$NVM_BIN:$PATH
 }
 
 # Bottles for the fake Homebrew to install.
 node_bottle() {
   bottle node 26.4.0 node 'echo v26.4.0'
-  bottle node 26.4.0 npx 'echo 11.17.0'
+  bottle node 26.4.0 npx "$(npx_runs_skills)"
 }
 gh_bottle() {
   bottle gh 2.95.0 gh 'echo "gh version 2.95.0 (2026-06-17)"; echo "https://github.com/cli/cli/releases/tag/v2.95.0"'
@@ -240,7 +244,7 @@ requirements_present() {
   formula node@22 22.10.0 node 'echo v22.10.0'
   formula node@22 22.10.0 npx 'echo 10.9.3'
   bottle node@22 22.21.0 node 'echo v22.21.0'
-  bottle node@22 22.21.0 npx 'echo 10.9.4'
+  bottle node@22 22.21.0 npx "$(npx_runs_skills)"
   git_repo repo
 
   run -0 bootstrap repo --yes
