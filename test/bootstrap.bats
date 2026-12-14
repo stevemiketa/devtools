@@ -11,6 +11,8 @@ setup() {
   # Installers, package managers and the machine's own platform are only
   # what a test fakes, so nothing ever runs against the real machine.
   hide brew git node npx gh claude sudo curl apt-get dnf sysctl
+  # The machine is an Apple Silicon Mac unless a test says otherwise.
+  on_apple_silicon
   # mattpocock/skills publishes two skills, and the Skill store already holds
   # both, so there are no skills to Install unless a test says otherwise.
   in_store mattpocock/skills grill-me tdd
@@ -101,8 +103,7 @@ gh_bottle() {
   bottle gh 2.95.0 gh 'echo "gh version 2.95.0 (2026-06-17)"; echo "https://github.com/cli/cli/releases/tag/v2.95.0"'
 }
 
-# The machine, as `uname -s` and `uname -m` report it. Only installing
-# Homebrew asks.
+# The machine, as `uname -s` and `uname -m` report it.
 on_apple_silicon() { fake uname 'case $1 in -s) echo Darwin ;; -m) echo arm64 ;; esac'; }
 on_linux() { fake uname 'case $1 in -s) echo Linux ;; -m) echo x86_64 ;; esac'; }
 # `sysctl -n sysctl.proc_translated` prints 1 in a process that Rosetta
@@ -125,6 +126,29 @@ installs_the_rest_with_homebrew() {
   gh_bottle
 }
 
+# brings_git_with_it: print a script that puts a working git (see
+# git_2_54) on PATH, where the system's own would be, for a fake that
+# installs git as a side effect, such as Homebrew's installer bringing the
+# Command Line Tools.
+brings_git_with_it() {
+  fake_in "$BATS_TEST_TMPDIR/system-git" git "$(git_2_54)"
+  printf 'cp %q %q\n' "$BATS_TEST_TMPDIR/system-git/git" "$FAKES/git"
+}
+
+# sudo_runs_commands: a fake sudo that, after `sudo -v`, runs the command
+# it's given, with any NAME=VALUE before it in its environment, as the real
+# one does.
+sudo_runs_commands() {
+  fake sudo '[ "$1" = -v ] || exec env "$@"'
+}
+
+# package_manager NAME: a fake Linux package manager NAME, apt-get or dnf,
+# that brings a working git with it whenever it installs git (see
+# brings_git_with_it).
+package_manager() {
+  fake "$1" "case \" \$* \" in *' git '*) $(brings_git_with_it) ;; esac"
+}
+
 # ignored_by REPO PATH: print the ignore file through which git ignores PATH
 # in the git repository REPO, as the system's real git reports it, or nothing
 # when git doesn't ignore PATH.
@@ -145,12 +169,48 @@ requirements_present() {
 
 @test "bootstrap refuses a target that isn't a git repository, before checking any Requirement" {
   requirements_present
-  mkdir plain
+  mkdir -p plain/sub
 
   run -1 bootstrap plain
-
   [ "$output" = "bootstrap: plain is not a git repository" ]
+
+  run -1 bootstrap plain/sub
+  [ "$output" = "bootstrap: plain/sub is not a git repository" ]
+
+  run -1 bootstrap missing
+  [ "$output" = "bootstrap: missing is not a git repository" ]
+
   [ -z "$(calls)" ]
+}
+
+@test "from a folder inside a git repository, bootstrap with no argument targets the repository's top folder" {
+  requirements_present
+  git_repo repo
+  mkdir -p repo/src/lib
+  top=$(cd repo && pwd -P)
+  cd repo/src/lib
+
+  run -0 bootstrap
+
+  [ "$(readlink "$top/.claude/skills/tdd")" = "$HOME/.agents/skills/tdd" ]
+  [ ! -e "$top/src/lib/.claude" ]
+  [ "$(sessions)" = "in $top: claude /setup-matt-pocock-skills" ]
+}
+
+@test "bootstrap PATH, with PATH a folder inside a git worktree, targets the worktree's top folder, where .git is a file" {
+  requirements_present
+  git_repo main
+  command -p git -C main -c user.name=Test -c user.email=test@example.com -c commit.gpgsign=false \
+    commit -q --allow-empty -m init
+  command -p git -C main worktree add -q ../worktree
+  mkdir -p worktree/src
+  top=$(cd worktree && pwd -P)
+
+  run -0 bootstrap worktree/src
+
+  [ "$(readlink "$top/.claude/skills/tdd")" = "$HOME/.agents/skills/tdd" ]
+  [ ! -e "$top/src/.claude" ]
+  [ "$(sessions)" = "in $top: claude /setup-matt-pocock-skills" ]
 }
 
 @test "with no argument, bootstrap targets the current directory" {
@@ -289,10 +349,31 @@ requirements_present() {
   [ "$(brew_changes)" = "$(printf '%s\n' "brew install git" "brew install node" "brew install gh")" ]
 }
 
-@test "on Debian or Ubuntu without Homebrew, sudo apt-get installs Homebrew's prerequisites, then Homebrew's installer runs" {
-  on_linux
-  fake apt-get
+@test "on a Mac, git that came with the Command Line Tools, which Homebrew's installer installs, is skipped rather than installed again" {
+  # Until the Command Line Tools are installed, macOS's /usr/bin/git only
+  # asks to install them.
+  fake git 'echo "xcode-select: note: No developer tools were found, requesting install." >&2; exit 1'
   fake sudo
+  homebrew_installer "$(brings_git_with_it)"
+  installs_the_rest_with_homebrew
+  has_claude
+  git_repo repo
+
+  run -0 bootstrap repo --yes
+
+  [ "$output" = "$(printf '%s\n' \
+    "bootstrap: missing Requirements to install: Homebrew, git, Node 22.20 or later, gh" \
+    "bootstrap: installing Homebrew" \
+    "bootstrap: skipping git: it's present now" \
+    "bootstrap: installing Node" \
+    "bootstrap: installing gh")" ]
+  [ "$(brew_changes)" = "$(printf '%s\n' "brew install node" "brew install gh")" ]
+}
+
+@test "on Debian or Ubuntu without Homebrew, sudo apt-get installs Homebrew's prerequisites, then Homebrew's installer runs, and git from apt-get isn't installed again" {
+  on_linux
+  package_manager apt-get
+  sudo_runs_commands
   homebrew_installer
   installs_the_rest_with_homebrew
   has_claude
@@ -306,13 +387,14 @@ requirements_present() {
     "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential procps curl file git" \
     "curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh" \
     "homebrew-installer NONINTERACTIVE=1")" ]
-  [ "$(brew_changes)" = "$(printf '%s\n' "brew install git" "brew install node" "brew install gh")" ]
+  has_line "bootstrap: skipping git: it's present now"
+  [ "$(brew_changes)" = "$(printf '%s\n' "brew install node" "brew install gh")" ]
 }
 
-@test "on Fedora or RHEL without Homebrew, sudo dnf installs Homebrew's prerequisites, git included, then Homebrew's installer runs" {
+@test "on Fedora or RHEL without Homebrew, sudo dnf installs Homebrew's prerequisites, git included, then Homebrew's installer runs, and git from dnf isn't installed again" {
   on_linux
-  fake dnf
-  fake sudo
+  package_manager dnf
+  sudo_runs_commands
   homebrew_installer
   installs_the_rest_with_homebrew
   has_claude
@@ -326,31 +408,44 @@ requirements_present() {
     "sudo dnf -y install procps-ng curl file git" \
     "curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh" \
     "homebrew-installer NONINTERACTIVE=1")" ]
-  [ "$(brew_changes)" = "$(printf '%s\n' "brew install git" "brew install node" "brew install gh")" ]
+  has_line "bootstrap: skipping git: it's present now"
+  [ "$(brew_changes)" = "$(printf '%s\n' "brew install node" "brew install gh")" ]
 }
 
-@test "without Homebrew, an unsupported operating system stops the run before asking or installing anything" {
+@test "an unsupported operating system stops the run before asking or installing anything, whether or not Homebrew is present" {
   fake uname 'case $1 in -s) echo FreeBSD ;; -m) echo amd64 ;; esac'
   fake sudo
   homebrew_installer
+  installs_the_rest_with_homebrew
   git_repo repo
 
   run -1 bootstrap repo <<<y
+  [ "$output" = "bootstrap: FreeBSD is unsupported. bootstrap runs only on macOS, and on Linux with apt-get or dnf." ]
 
-  [ "$output" = "bootstrap: Homebrew is missing, and installing it on FreeBSD is unsupported. bootstrap installs Homebrew only on macOS, and on Linux with apt-get or dnf." ]
+  fake_homebrew
+  run -1 bootstrap repo <<<y
+  [ "$output" = "bootstrap: FreeBSD is unsupported. bootstrap runs only on macOS, and on Linux with apt-get or dnf." ]
+
   [ "$(calls sudo curl homebrew-installer)" = "" ]
+  [ "$(brew_changes)" = "" ]
 }
 
-@test "without Homebrew, a Linux distro with neither apt-get nor dnf is unsupported, and the run stops before asking or installing anything" {
+@test "a Linux distro with neither apt-get nor dnf is unsupported, and the run stops before asking or installing anything, whether or not Homebrew is present" {
   on_linux
   fake sudo
   homebrew_installer
+  installs_the_rest_with_homebrew
   git_repo repo
 
   run -1 bootstrap repo <<<y
+  [ "$output" = "bootstrap: a Linux distro without apt-get or dnf is unsupported. bootstrap runs only on macOS, and on Linux with apt-get or dnf." ]
 
-  [ "$output" = "bootstrap: Homebrew is missing, and installing it on a Linux distro without apt-get or dnf is unsupported. bootstrap installs Homebrew only on macOS, and on Linux with apt-get or dnf." ]
+  fake_homebrew
+  run -1 bootstrap repo <<<y
+  [ "$output" = "bootstrap: a Linux distro without apt-get or dnf is unsupported. bootstrap runs only on macOS, and on Linux with apt-get or dnf." ]
+
   [ "$(calls sudo curl homebrew-installer)" = "" ]
+  [ "$(brew_changes)" = "" ]
 }
 
 @test "an Intel Mac without Homebrew stops the run before asking or installing anything, as Homebrew can no longer be installed there" {
@@ -927,6 +1022,21 @@ requirements_present() {
     "bootstrap: removed the global link $HOME/.claude/skills/tdd, so that Claude Code doesn't show tdd twice")" ]
   [ "$(ls "$HOME/.claude/skills")" = "$(printf '%s\n' find-skills my-skill other)" ]
   [ "$(ls "$HOME/.agents/skills")" = "$(printf '%s\n' find-skills grill-me tdd)" ]
+}
+
+@test "a global Claude Code link for a skill the Target repo doesn't Link, because its name is taken there, is left alone" {
+  requirements_present
+  git_repo repo
+  mkdir -p repo/.claude/skills/tdd "$HOME/.claude/skills"
+  echo "The repo's own tdd." >repo/.claude/skills/tdd/SKILL.md
+  ln -s ../../.agents/skills/grill-me "$HOME/.claude/skills/grill-me"
+  ln -s ../../.agents/skills/tdd "$HOME/.claude/skills/tdd"
+
+  run -0 bootstrap repo
+
+  has_line "bootstrap: removed the global link $HOME/.claude/skills/grill-me, so that Claude Code doesn't show grill-me twice"
+  [ "$(readlink "$HOME/.claude/skills/tdd")" = ../../.agents/skills/tdd ]
+  [ "$(ls "$HOME/.claude/skills")" = tdd ]
 }
 
 # Setup ------------------------------------------------------------------------

@@ -3,8 +3,8 @@
 #
 #   bootstrap [TARGET] [--yes]
 #
-# TARGET defaults to the current directory. --yes installs missing
-# Requirements without asking. Stops at the first failure; every step checks
+# TARGET defaults to the current directory, and can be any folder inside the
+# Target repo. --yes installs missing Requirements without asking. Stops at the first failure; every step checks
 # before acting, so running it again carries on where it stopped.
 set -euo pipefail
 
@@ -20,6 +20,10 @@ done
 DEVTOOLS_ROOT=$(cd "$(dirname "$self")/.." && pwd -P)
 # shellcheck source=lib/messages.sh
 . "$DEVTOOLS_ROOT/lib/messages.sh"
+# shellcheck source=lib/files.sh
+. "$DEVTOOLS_ROOT/lib/files.sh"
+# shellcheck source=lib/platform.sh
+. "$DEVTOOLS_ROOT/lib/platform.sh"
 # shellcheck source=lib/requirements.sh
 . "$DEVTOOLS_ROOT/lib/requirements.sh"
 # shellcheck source=lib/skills.sh
@@ -46,7 +50,7 @@ SKILL_SOURCES=(
 USAGE="usage: bootstrap [TARGET] [--yes]"
 
 main() {
-  local target="" confirm=--ask arg
+  local target="" confirm=--ask arg top
   for arg in "$@"; do
     case $arg in
       --yes) confirm=--yes ;;
@@ -59,21 +63,35 @@ main() {
   done
   target=${target:-$PWD}
 
-  # The steps, in order.
-  validate_target "$target"
+  # The steps, in order. The Target repo is the git repository that TARGET
+  # is in, so any folder inside it will do.
+  top=$(repo_top "$target") || die "$target is not a git repository"
+  target=$top
   ensure_requirements "$confirm" "${REQUIREMENTS[@]}"
   install_skills "${SKILL_SOURCES[@]}"
   link_skills "$target" "${SKILL_SOURCES[@]}"
-  remove_global_links "${SKILL_SOURCES[@]}"
+  remove_global_links "$target" "${SKILL_SOURCES[@]}"
   # Setup stays last: it sets up the skills the steps before it put in place.
   run_setup "$target"
 }
 
-# validate_target TARGET: refuse a TARGET that isn't a git repository. git
-# itself may be missing until the Requirements are ensured, so look for .git
-# rather than asking git.
-validate_target() {
-  [ -e "$1/.git" ] || die "$1 is not a git repository"
+# repo_top PATH: print the top folder of the git repository that PATH is in:
+# PATH itself, as given, when it holds .git (a folder, or a file in a git
+# worktree), or else the nearest folder above it that does. Fails when PATH
+# isn't in a git repository. git may be missing until the Requirements are
+# ensured, so this looks for .git rather than asking git.
+repo_top() {
+  local dir
+  if [ -e "$1/.git" ]; then
+    printf '%s\n' "$1"
+    return
+  fi
+  dir=$(CDPATH='' cd -- "$1" 2>/dev/null && pwd) || return 1
+  while [ ! -e "$dir/.git" ]; do
+    [ -n "$dir" ] || return 1
+    dir=${dir%/*}
+  done
+  printf '%s\n' "${dir:-/}"
 }
 
 # run_setup TARGET: run the skills' setup in TARGET, in an interactive Claude
@@ -91,16 +109,6 @@ run_setup() {
   done
   (cd "$1" && claude "/setup-matt-pocock-skills") ||
     die "setup failed: claude \"/setup-matt-pocock-skills\" exited with status $?"
-}
-
-# has_line FILE LINE: FILE exists and has LINE as one of its whole lines.
-has_line() {
-  local line
-  [ -f "$1" ] || return 1
-  while IFS= read -r line || [ -n "$line" ]; do
-    [ "$line" = "$2" ] && return 0
-  done < "$1"
-  return 1
 }
 
 main "$@"

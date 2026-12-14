@@ -3,13 +3,13 @@
 load helpers.bash
 setup() { setup_sandbox; }
 
-@test "install creates ~/bin and links each Tool into it as an absolute link into the clone" {
+@test "install creates ~/bin and Installs each Tool into it, as an absolute link into the clone" {
   cd "$REPO"
 
   run -0 ./install
 
   [ "$(readlink "$HOME/bin/bootstrap")" = "$REPO/bin/bootstrap" ]
-  has_line "install: linked $HOME/bin/bootstrap"
+  has_line "install: installed $HOME/bin/bootstrap"
 }
 
 @test "a Tool run through its ~/bin link finds the shared modules in the clone" {

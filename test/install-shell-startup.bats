@@ -93,6 +93,18 @@ EOF
   [ "$output" = "$HOME/bin:$HOMEBREW/bin:$HOMEBREW/sbin:$FAKES:/usr/bin:/bin:/usr/sbin:/sbin" ]
 }
 
+@test "the startup file leaves PATH entries the user repeated alone, and still adds none of its own or Homebrew's twice" {
+  "$REPO/install"
+  mkdir -p "$HOME/.local/bin"
+  fake_brew /opt/homebrew
+  # The user's own PATH lists /usr/bin twice.
+  PATH=$PATH:/usr/bin
+
+  run -0 path_after_sourcing_twice bash
+
+  [ "$output" = "$HOME/bin:$HOME/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:$FAKES:/usr/bin:/bin:/usr/sbin:/sbin:/usr/bin" ]
+}
+
 @test "the startup file works the same in zsh, and sourcing it twice leaves each PATH entry once" {
   command -v zsh >/dev/null || skip "zsh is not installed"
   "$REPO/install"

@@ -3,10 +3,15 @@
 #   load helpers.bash
 #   setup() { setup_sandbox; }
 #
-# Tests run the real entry points (./install, the Tools in bin/) and only
-# observe them from outside. The one seam is the process boundary: external
-# commands are replaced by fakes on a temporary PATH, HOME is a temporary
-# folder, and Target repos are temporary git repos.
+# Tests run the real entry points (./install, ./check, the Tools in bin/)
+# and only observe them from outside. The main seam is the process boundary:
+# external commands are replaced by fakes on a temporary PATH, HOME is a
+# temporary folder, and Target repos are temporary git repos.
+#
+# The one other seam is DEVTOOLS_HOMEBREW_PREFIXES (see setup_sandbox).
+# Homebrew's installer puts brew in fixed folders, such as /opt/homebrew,
+# which can't be faked through PATH, so devtools looks wherever this says
+# instead.
 
 bats_require_minimum_version 1.5.0
 
@@ -144,16 +149,19 @@ SHELLENV
 esac'
 }
 
-# homebrew_installer: serve Homebrew's official installer for a fake curl
-# (see `serve`). Run with bash, it installs the fake Homebrew (see
+# homebrew_installer [SCRIPT]: serve Homebrew's official installer for a
+# fake curl (see `serve`). Run with bash, it installs the fake Homebrew (see
 # fake_homebrew) at $BREW_PREFIX but leaves PATH alone, like the real one.
 # Each run is recorded as a call of homebrew-installer (see `calls`), with
 # the NONINTERACTIVE it ran with: the real one runs unattended when it's 1.
+# SCRIPT, bash, runs as part of the installer, for what else it installs,
+# such as the Command Line Tools on macOS.
 homebrew_installer() {
   local download=$BATS_TEST_TMPDIR/homebrew-download
   lay_out_homebrew "$download"
   serve https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh "
 printf '%s\n' \"homebrew-installer NONINTERACTIVE=\${NONINTERACTIVE-}\" >> '$CALLS'
+${1:-}
 [ -e '$BREW_PREFIX' ] || mv '$download' '$BREW_PREFIX'"
 }
 

@@ -1,12 +1,14 @@
 # shellcheck shell=bash
 # Requirements: third-party software a Tool needs (see GLOSSARY.md). Needs
-# lib/messages.sh.
+# lib/messages.sh and lib/platform.sh.
 #
 # A Tool declares the Requirements it needs, then ensures them in one call:
 #
 #   ensure_requirements --ask homebrew git 'node>=22.20' gh claude-code
 #
 # NAME>=VERSION accepts VERSION or later; a bare NAME accepts any version.
+# Ensuring Requirements stops on a platform devtools doesn't support (see
+# lib/platform.sh), whether or not anything is missing.
 
 # Requirement definitions -----------------------------------------------------
 #
@@ -18,7 +20,9 @@
 #                 the one whose version is read.
 #   req_version   a regex for the version in that command's `--version`
 #                 output, tried on each line; its first group is the version
-#   req_formula   the Homebrew formula that installs it, with `brew install`
+#   req_formula   the Homebrew formula that installs it, with `brew install`.
+#                 Homebrew is then ensured first, when this is missing,
+#                 whether or not the Tool declares it.
 #   req_install   or instead, a function that installs it, and puts its
 #                 commands on PATH
 #   req_installable  optionally, a function that stops the Tool, through
@@ -38,28 +42,17 @@ requirement_homebrew() {
   req_installable=homebrew_installable
 }
 
-# homebrew_installable: stop unless install_homebrew can install Homebrew
-# here: on a Mac with Apple Silicon, since Homebrew's installer refuses Intel
-# Macs, or on Linux with apt-get or dnf for its prerequisites.
+# homebrew_installable: stop unless install_homebrew can install Homebrew on
+# this supported platform: anywhere but on an Intel Mac, since Homebrew's
+# installer refuses those.
 homebrew_installable() {
-  local os supported="${0##*/} installs Homebrew only on macOS, and on Linux with apt-get or dnf."
-  os=$(uname -s)
-  case $os in
-    Darwin)
-      [ "$(uname -m)" != arm64 ] || return 0
-      # Under Rosetta, Apple Silicon reports itself as Intel, and so would
-      # Homebrew's installer.
-      if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ]; then
-        die "Homebrew is missing, and this shell runs under Rosetta, where Homebrew's installer takes this Mac for an Intel Mac and refuses it. Run ${0##*/} again from a native arm64 terminal."
-      fi
-      die "Homebrew is missing, and it can no longer be installed on Intel Macs: its installer supports only Apple Silicon."
-      ;;
-    Linux)
-      command -v apt-get >/dev/null || command -v dnf >/dev/null ||
-        die "Homebrew is missing, and installing it on a Linux distro without apt-get or dnf is unsupported. $supported"
-      ;;
-    *) die "Homebrew is missing, and installing it on $os is unsupported. $supported" ;;
-  esac
+  [ "$(platform)" = macos ] && [ "$(uname -m)" != arm64 ] || return 0
+  # Under Rosetta, Apple Silicon reports itself as Intel, and so would
+  # Homebrew's installer.
+  if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ]; then
+    die "Homebrew is missing, and this shell runs under Rosetta, where Homebrew's installer takes this Mac for an Intel Mac and refuses it. Run ${0##*/} again from a native arm64 terminal."
+  fi
+  die "Homebrew is missing, and it can no longer be installed on Intel Macs: its installer supports only Apple Silicon."
 }
 
 # install_homebrew: install Homebrew with its official installer, then put
@@ -68,40 +61,42 @@ install_homebrew() {
   # Unattended, the installer only tries sudo without a password, and
   # without sudo it skips the Command Line Tools. So ask for it once, here.
   sudo -v || die "installing Homebrew needs sudo"
-  if [ "$(uname -s)" = Linux ]; then
-    install_homebrew_prerequisites
-  fi
+  install_homebrew_prerequisites
   run_installer Homebrew https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh NONINTERACTIVE=1
   put_homebrew_on_path
 }
 
 # install_homebrew_prerequisites: on Linux, install what Homebrew's installer
-# needs with the distro's package manager. Homebrew's docs leave git out of
-# dnf's list, but its installer stops without it.
+# needs with the distro's package manager. On macOS, the installer brings
+# what it needs itself. Homebrew's docs leave git out of dnf's list, but its
+# installer stops without it.
 install_homebrew_prerequisites() {
-  if command -v apt-get >/dev/null; then
-    info "installing Homebrew's prerequisites with apt-get"
-    sudo apt-get update || die "sudo apt-get update failed"
-    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential procps curl file git ||
-      die "sudo apt-get install failed"
-  else
-    info "installing Homebrew's prerequisites with dnf"
-    sudo dnf -y group install development-tools || die "sudo dnf group install failed"
-    sudo dnf -y install procps-ng curl file git || die "sudo dnf install failed"
-  fi
+  case $(platform) in
+    apt-get)
+      info "installing Homebrew's prerequisites with apt-get"
+      sudo apt-get update || die "sudo apt-get update failed"
+      sudo DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential procps curl file git ||
+        die "sudo apt-get install failed"
+      ;;
+    dnf)
+      info "installing Homebrew's prerequisites with dnf"
+      sudo dnf -y group install development-tools || die "sudo dnf group install failed"
+      sudo dnf -y install procps-ng curl file git || die "sudo dnf install failed"
+      ;;
+  esac
 }
 
 # put_homebrew_on_path: load `brew shellenv` from where Homebrew's installer
-# puts brew on this platform, which isn't on PATH yet.
-# DEVTOOLS_HOMEBREW_PREFIXES (colon-separated) replaces the places looked in,
-# as in config/devtools; the tests use it to hide the machine's own Homebrew.
+# puts brew, which isn't on PATH yet: the first of its prefixes on Apple
+# Silicon, Intel Macs and Linux that has it. config/devtools looks in the
+# same places, in the same order.
+#
+# Test seam: DEVTOOLS_HOMEBREW_PREFIXES (colon-separated) replaces those
+# prefixes, as it does in config/devtools. They're fixed folders that can't
+# be faked through PATH, so the tests point it at a sandbox folder instead of
+# the machine's own Homebrew. Nothing else sets it.
 put_homebrew_on_path() {
-  local rest prefix
-  case $(uname -s) in
-    Darwin) rest=/opt/homebrew ;;
-    *) rest=/home/linuxbrew/.linuxbrew ;;
-  esac
-  rest=${DEVTOOLS_HOMEBREW_PREFIXES:-$rest}:
+  local rest=${DEVTOOLS_HOMEBREW_PREFIXES:-/opt/homebrew:/usr/local:/home/linuxbrew/.linuxbrew}: prefix
   while [ -n "$rest" ]; do
     prefix=${rest%%:*}
     rest=${rest#*:}
@@ -177,34 +172,51 @@ requirement_bats_core() {
 
 # ensure_requirements --ask|--yes REQUIREMENT...
 #
-# Check every REQUIREMENT without changing anything. List the missing ones
+# Check every REQUIREMENT without changing anything, plus Homebrew when a
+# missing one installs through it (see req_formula). List the missing ones
 # and the too-old ones that Homebrew installed, then ask once whether to
-# continue (--ask) or don't ask (--yes). Then install the missing ones and
-# upgrade the too-old ones with `brew upgrade`, in order.
+# continue (--ask) or don't ask (--yes). Then, in order, check each of them
+# again and act on what's found by then: install it when it's missing,
+# upgrade it with `brew upgrade` when it's too old, and skip it when it's
+# present, because installing an earlier one brought it.
 #
-# Stops the Tool, through die, when the user declines, when a missing
-# Requirement can't be installed on this machine, or when a too-old
-# Requirement wasn't installed by Homebrew.
+# Stops the Tool, through die, on an unsupported platform, when the user
+# declines, when a missing Requirement can't be installed on this machine, or
+# when a too-old Requirement wasn't installed by Homebrew.
 ensure_requirements() {
-  local confirm=$1 requirement missing="" too_old="" plan="" step action formula
+  local confirm=$1 requirement planned missing="" too_old="" action formula
+  local homebrew_declared="" homebrew_needed=""
   shift
+  ensure_supported_platform
+  planned=()
   for requirement in "$@"; do
     check_requirement "$requirement"
+    [ "$req_name" != homebrew ] || homebrew_declared=1
     case $req_state in
+      present) continue ;;
       missing)
         [ -z "$req_installable" ] || "$req_installable"
+        [ -z "$req_formula" ] || homebrew_needed=1
         missing="$missing${missing:+, }$(describe_requirement)"
-        plan="$plan install:$requirement"
         ;;
       too-old)
-        homebrew_formula "$req_path" >/dev/null ||
-          die "$(describe_too_old). Homebrew didn't install it, so upgrade it yourself, then run ${0##*/} again."
+        stop_unless_homebrews
         too_old="$too_old${too_old:+; }$(describe_too_old)"
-        plan="$plan upgrade:$requirement"
         ;;
     esac
+    planned+=("$requirement")
   done
-  [ -n "$plan" ] || return 0
+  # Homebrew installs the Requirements that have a formula. A Tool that
+  # doesn't declare it gets it anyway, first, when one of those is missing.
+  if [ -n "$homebrew_needed" ] && [ -z "$homebrew_declared" ]; then
+    check_requirement homebrew
+    if [ "$req_state" = missing ]; then
+      "$req_installable"
+      missing="$(describe_requirement), $missing"
+      planned=(homebrew "${planned[@]}")
+    fi
+  fi
+  [ ${#planned[@]} -gt 0 ] || return 0
 
   [ -z "$missing" ] || info "missing Requirements to install: $missing"
   [ -z "$too_old" ] || info "too-old Requirements to upgrade with Homebrew: $too_old"
@@ -212,11 +224,17 @@ ensure_requirements() {
     die "stopped without installing anything"
   fi
 
-  for step in $plan; do
-    requirement=${step#*:}
+  for requirement in "${planned[@]}"; do
+    # Installing an earlier Requirement can bring this one with it, such as
+    # git with Homebrew's prerequisites on Linux, or with the Command Line
+    # Tools that Homebrew's installer installs on macOS.
     check_requirement "$requirement"
-    case $step in
-      install:*)
+    case $req_state in
+      present)
+        info "skipping $req_label: it's present now"
+        continue
+        ;;
+      missing)
         action=installing
         info "$action $req_label"
         if [ -n "$req_install" ]; then
@@ -225,7 +243,8 @@ ensure_requirements() {
           brew install "$req_formula" || die "brew install $req_formula failed"
         fi
         ;;
-      upgrade:*)
+      too-old)
+        stop_unless_homebrews
         action=upgrading
         info "$action $req_label"
         formula=$(homebrew_formula "$req_path")
@@ -241,6 +260,14 @@ ensure_requirements() {
       too-old) die "$(describe_too_old), even after $action it" ;;
     esac
   done
+}
+
+# stop_unless_homebrews: stop the Tool, through die, unless Homebrew
+# installed the copy found of the loaded too-old Requirement. Only Homebrew's
+# copies are upgraded; any other is left to the user's own version manager.
+stop_unless_homebrews() {
+  homebrew_formula "$req_path" >/dev/null ||
+    die "$(describe_too_old). Homebrew didn't install it, so upgrade it yourself, then run ${0##*/} again."
 }
 
 # homebrew_formula PATH: print the Homebrew formula that the command at PATH
@@ -333,17 +360,4 @@ describe_requirement() {
 describe_too_old() {
   printf '%s at %s is version %s, but %s or later is required\n' \
     "${req_commands%% *}" "$req_path" "${req_found:-unknown}" "$req_minimum"
-}
-
-# ask QUESTION: ask a yes/no question on stderr; succeed when the answer is yes.
-# Echoes the answer when it doesn't come from a terminal, to keep logs readable.
-ask() {
-  local answer=""
-  printf '%s: %s [y/N] ' "${0##*/}" "$1" >&2
-  read -r answer || true
-  [ -t 0 ] || printf '%s\n' "$answer" >&2
-  case $answer in
-    [yY] | [yY][eE][sS]) return 0 ;;
-    *) return 1 ;;
-  esac
 }
