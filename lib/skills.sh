@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # The Skill store and Skill sources (see GLOSSARY.md and ADR-0001). Needs
-# lib/messages.sh, and Node's npx on PATH.
+# lib/messages.sh, Node's npx on PATH, and git to Link skills into a repo.
 
 # The skills CLI, pinned so that its flags and folder layout can't change
 # underneath devtools. It always runs as `npx --yes "$SKILLS_CLI" ...`:
@@ -52,6 +52,75 @@ install_skills() {
     npx --yes "$SKILLS_CLI" add "$source" -g -a codex --skill "${missing[@]}" -y ||
       die "installing skills from $source failed"
   done
+}
+
+# link_skills TARGET SOURCE...: Link into the Target repo TARGET each skill in
+# the Skill store from one of the Skill sources SOURCE, as an absolute link
+# TARGET/.claude/skills/NAME to the store's NAME. The links point into the
+# user's home, so git ignores them through TARGET's own exclude file, never a
+# .gitignore that the repo shares.
+link_skills() {
+  local target=$1 exclude name link
+  shift
+  # Ask git where the exclude file is: in a worktree, .git is a file. git
+  # prints a path relative to TARGET, unless it's outside TARGET.
+  exclude=$(git -C "$target" rev-parse --git-path info/exclude) ||
+    die "couldn't find the git exclude file of $target"
+  case $exclude in
+    /*) ;;
+    *) exclude=$target/$exclude ;;
+  esac
+  mkdir -p "$target/.claude/skills" "${exclude%/*}" ||
+    die "couldn't Link skills into $target"
+  # Skill names have no spaces or wildcards (see skills_in_store).
+  for name in $(skills_in_store "$@"); do
+    link=$target/.claude/skills/$name
+    if [ ! -e "$link" ] && [ ! -L "$link" ]; then
+      ln -s "$SKILL_STORE/$name" "$link" || die "couldn't Link $name into $target"
+    elif ! is_store_link "$link" "$name"; then
+      warn "$link isn't a link into the Skill store, so it's left alone and $name isn't Linked"
+      continue
+    fi
+    # Anchored at the repo's top, and with no trailing slash, which would
+    # match only folders: git sees a link as a file.
+    add_line "/.claude/skills/$name" "$exclude"
+  done
+}
+
+# remove_global_links SOURCE...: remove each link in Claude Code's global
+# skills folder, ~/.claude/skills, to a skill in the Skill store from one of
+# the Skill sources SOURCE, and report it: each Target repo Links those, so
+# Claude Code would show them twice. Leaves anything else there alone.
+remove_global_links() {
+  local linked entry name
+  linked=$(skills_in_store "$@")
+  for entry in "$HOME/.claude/skills"/*; do
+    for name in $linked; do
+      if is_store_link "$entry" "$name"; then
+        rm "$entry" || die "couldn't remove the global link $entry"
+        info "removed the global link $entry, so that Claude Code doesn't show $name twice"
+        break
+      fi
+    done
+  done
+}
+
+# is_store_link PATH NAME: succeed when PATH is a link, however written, to
+# the skill NAME in the Skill store.
+is_store_link() {
+  [ -L "$1" ] && [ "$1" -ef "$SKILL_STORE/$2" ]
+}
+
+# add_line LINE FILE: add LINE to the end of FILE, unless FILE has it already.
+add_line() {
+  if [ -f "$2" ] && is_line_of "$1" "$(<"$2")"; then
+    return
+  fi
+  # End a last line that has no newline, rather than add to it.
+  if [ -s "$2" ] && [ -n "$(tail -c 1 "$2")" ]; then
+    echo >>"$2"
+  fi
+  printf '%s\n' "$1" >>"$2"
 }
 
 # skills_in_store SOURCE...: print, one per line, each skill in the Skill

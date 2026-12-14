@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # The Bootstrap: validate the Target repo, ensure the Requirements, Install
-# missing skills into the Skill store, and run setup there last.
+# missing skills into the Skill store, Link them into the Target repo, remove
+# the global Claude Code links that duplicate them, and run setup there last.
 
 load helpers.bash
 
@@ -20,15 +21,22 @@ bootstrap() {
 }
 
 # Each of the Bootstrap's Requirements, present at a version it accepts. The
-# fakes print each command's real `--version` output, and npx runs the fake
-# skills CLI. has_git, has_node and has_gh need fake_homebrew first.
-has_git() { formula git 2.54.0 git 'echo "git version 2.54.0"'; }
+# fakes print each command's real `--version` output, npx runs the fake
+# skills CLI, and git works on the Target repo (see git_2_54). has_git,
+# has_node and has_gh need fake_homebrew first.
+has_git() { formula git 2.54.0 git "$(git_2_54)"; }
 has_node() {
   formula node 26.4.0 node 'echo v26.4.0'
   formula node 26.4.0 npx "$(npx_runs_skills)"
 }
 has_gh() {
   formula gh 2.95.0 gh 'echo "gh version 2.95.0 (2026-06-17)"; echo "https://github.com/cli/cli/releases/tag/v2.95.0"'
+}
+# git_2_54: the script for a fake git (see `fake`) that reports version
+# 2.54.0, and runs the system's real git (`command -p`, as git_repo does) for
+# everything else, so that the Bootstrap can work on the Target repo.
+git_2_54() {
+  echo 'case $1 in --version) echo "git version 2.54.0" ;; *) command -p git "$@" ;; esac'
 }
 # has_claude [SCRIPT]: Claude Code, in ~/.local/bin, where its official
 # installer puts it (see fake_claude).
@@ -84,7 +92,7 @@ node_from_nvm() {
 }
 
 # Bottles for the fake Homebrew to install.
-git_bottle() { bottle git 2.54.0 git 'echo "git version 2.54.0"'; }
+git_bottle() { bottle git 2.54.0 git "$(git_2_54)"; }
 node_bottle() {
   bottle node 26.4.0 node 'echo v26.4.0'
   bottle node 26.4.0 npx "$(npx_runs_skills)"
@@ -115,6 +123,15 @@ installs_the_rest_with_homebrew() {
   git_bottle
   node_bottle
   gh_bottle
+}
+
+# ignored_by REPO PATH: print the ignore file through which git ignores PATH
+# in the git repository REPO, as the system's real git reports it, or nothing
+# when git doesn't ignore PATH.
+ignored_by() {
+  local rule
+  rule=$(command -p git -C "$1" check-ignore -v "$2") || return 0
+  printf '%s\n' "${rule%%:*}"
 }
 
 # requirements_present: all of the Bootstrap's Requirements are present.
@@ -247,7 +264,7 @@ requirements_present() {
   has_node
   has_gh
   has_claude
-  bottle git 2.54.0 git 'echo "git version 2.54.0"'
+  git_bottle
   git_repo repo
 
   run -0 bootstrap repo --yes
@@ -757,6 +774,161 @@ requirements_present() {
   [ "$(calls npx | tail -n 1)" = "npx --yes skills@1.10.1 add mattpocock/skills -g -a codex --skill to-prd -y" ]
 }
 
+# Linking ----------------------------------------------------------------------
+
+@test "each skill from the Skill source, Installed this run or before, gets an absolute link in the Target repo's .claude/skills into the Skill store" {
+  requirements_present
+  publishes mattpocock/skills to-prd
+  git_repo repo
+
+  run -0 bootstrap repo
+
+  [ "$(ls repo/.claude/skills)" = "$(printf '%s\n' grill-me tdd to-prd)" ]
+  [ "$(readlink repo/.claude/skills/grill-me)" = "$HOME/.agents/skills/grill-me" ]
+  [ "$(readlink repo/.claude/skills/tdd)" = "$HOME/.agents/skills/tdd" ]
+  [ "$(readlink repo/.claude/skills/to-prd)" = "$HOME/.agents/skills/to-prd" ]
+}
+
+@test "skills in the Skill store that aren't from a Skill source, such as find-skills, aren't Linked" {
+  requirements_present
+  in_store vercel-labs/skills find-skills
+  # The user's own skill, which the skills CLI's global lock doesn't record.
+  mkdir "$HOME/.agents/skills/my-skill"
+  git_repo repo
+
+  run -0 bootstrap repo
+
+  [ "$(ls repo/.claude/skills)" = "$(printf '%s\n' grill-me tdd)" ]
+}
+
+@test "each link is ignored through the Target repo's .git/info/exclude, and no .gitignore is created or changed" {
+  requirements_present
+  git_repo repo
+  printf '%s\n' node_modules/ >repo/.gitignore
+
+  run -0 bootstrap repo
+
+  [ "$(ignored_by repo .claude/skills/grill-me)" = .git/info/exclude ]
+  [ "$(ignored_by repo .claude/skills/tdd)" = .git/info/exclude ]
+  [ "$(cat repo/.gitignore)" = node_modules/ ]
+  [ "$(cd repo && find . -path ./.git -prune -o -print | LC_ALL=C sort)" = "$(printf '%s\n' \
+    . ./.claude ./.claude/skills ./.claude/skills/grill-me ./.claude/skills/tdd ./.gitignore)" ]
+}
+
+@test "a re-run changes nothing: no new links, in the Target repo or the Skill store, and no exclude line twice" {
+  requirements_present
+  git_repo repo
+  run -0 bootstrap repo
+  files=$(find repo/.claude "$HOME/.agents" | LC_ALL=C sort)
+  exclude=$(cat repo/.git/info/exclude)
+
+  run -0 bootstrap repo
+
+  [ "$output" = "" ]
+  [ "$(find repo/.claude "$HOME/.agents" | LC_ALL=C sort)" = "$files" ]
+  [ "$(cat repo/.git/info/exclude)" = "$exclude" ]
+}
+
+@test "the Target repo's own exclude rules stay whole, even a last line without a newline" {
+  requirements_present
+  git_repo repo
+  printf 'secrets.txt' >repo/.git/info/exclude
+
+  run -0 bootstrap repo
+
+  [ "$(ignored_by repo secrets.txt)" = .git/info/exclude ]
+  [ "$(ignored_by repo .claude/skills/grill-me)" = .git/info/exclude ]
+}
+
+@test "a Target repo without an exclude file gets one, as with git init --template=" {
+  requirements_present
+  git_repo repo
+  rm -r repo/.git/info
+
+  run -0 bootstrap repo
+
+  [ "$(ignored_by repo .claude/skills/grill-me)" = .git/info/exclude ]
+}
+
+@test "a Target repo that is a git worktree, where .git is a file, has its links ignored through its repository's exclude file" {
+  requirements_present
+  git_repo main
+  command -p git -C main -c user.name=Test -c user.email=test@example.com -c commit.gpgsign=false \
+    commit -q --allow-empty -m init
+  command -p git -C main worktree add -q ../worktree
+
+  run -0 bootstrap worktree
+
+  [ -f worktree/.git ]
+  [ "$(ignored_by worktree .claude/skills/grill-me)" = "$(cd main && pwd -P)/.git/info/exclude" ]
+}
+
+@test "a skill's name taken in the Target repo by a folder or a link elsewhere is left alone, with a warning, and the other skills are still Linked" {
+  requirements_present
+  publishes mattpocock/skills to-prd
+  git_repo repo
+  mkdir -p repo/.claude/skills/grill-me elsewhere
+  echo "The repo's own grill-me." >repo/.claude/skills/grill-me/SKILL.md
+  ln -s "$BATS_TEST_TMPDIR/elsewhere" repo/.claude/skills/tdd
+
+  run -0 bootstrap repo
+
+  has_line "bootstrap: warning: repo/.claude/skills/grill-me isn't a link into the Skill store, so it's left alone and grill-me isn't Linked"
+  has_line "bootstrap: warning: repo/.claude/skills/tdd isn't a link into the Skill store, so it's left alone and tdd isn't Linked"
+  [ "$(cat repo/.claude/skills/grill-me/SKILL.md)" = "The repo's own grill-me." ]
+  [ "$(readlink repo/.claude/skills/tdd)" = "$BATS_TEST_TMPDIR/elsewhere" ]
+  [ -z "$(ls -A elsewhere)" ]
+  [ "$(ignored_by repo .claude/skills/grill-me)" = "" ]
+  [ "$(ignored_by repo .claude/skills/tdd)" = "" ]
+  [ "$(readlink repo/.claude/skills/to-prd)" = "$HOME/.agents/skills/to-prd" ]
+}
+
+@test "a skill already linked into the Skill store another way, such as by a relative link, is kept as it is and still ignored" {
+  requirements_present
+  git_repo repo
+  mkdir -p repo/.claude/skills
+  ln -s ../../../home/.agents/skills/tdd repo/.claude/skills/tdd
+
+  run -0 bootstrap repo
+
+  [ "$output" = "" ]
+  [ "$(readlink repo/.claude/skills/tdd)" = ../../../home/.agents/skills/tdd ]
+  [ "$(ignored_by repo .claude/skills/tdd)" = .git/info/exclude ]
+}
+
+@test "the Target repo's own skills stay in .claude/skills alongside the links, and aren't ignored" {
+  requirements_present
+  git_repo repo
+  mkdir -p repo/.claude/skills/my-skill
+  echo "The repo's own skill." >repo/.claude/skills/my-skill/SKILL.md
+
+  run -0 bootstrap repo
+
+  [ ! -L repo/.claude/skills ]
+  [ "$(ls repo/.claude/skills)" = "$(printf '%s\n' grill-me my-skill tdd)" ]
+  [ "$(cat repo/.claude/skills/my-skill/SKILL.md)" = "The repo's own skill." ]
+  [ "$(ignored_by repo .claude/skills/my-skill/SKILL.md)" = "" ]
+}
+
+@test "global Claude Code links into the Skill store for Linked skills are removed and reported, and everything else there is left alone" {
+  requirements_present
+  in_store vercel-labs/skills find-skills
+  git_repo repo
+  mkdir -p "$HOME/.claude/skills/my-skill" elsewhere
+  ln -s ../../.agents/skills/grill-me "$HOME/.claude/skills/grill-me"
+  ln -s "$HOME/.agents/skills/tdd" "$HOME/.claude/skills/tdd"
+  ln -s ../../.agents/skills/find-skills "$HOME/.claude/skills/find-skills"
+  ln -s "$BATS_TEST_TMPDIR/elsewhere" "$HOME/.claude/skills/other"
+
+  run -0 bootstrap repo
+
+  [ "$output" = "$(printf '%s\n' \
+    "bootstrap: removed the global link $HOME/.claude/skills/grill-me, so that Claude Code doesn't show grill-me twice" \
+    "bootstrap: removed the global link $HOME/.claude/skills/tdd, so that Claude Code doesn't show tdd twice")" ]
+  [ "$(ls "$HOME/.claude/skills")" = "$(printf '%s\n' find-skills my-skill other)" ]
+  [ "$(ls "$HOME/.agents/skills")" = "$(printf '%s\n' find-skills grill-me tdd)" ]
+}
+
 # Setup ------------------------------------------------------------------------
 
 @test "in a Target repo that isn't set up, bootstrap runs the setup skill in a Claude Code session there" {
@@ -828,8 +1000,13 @@ requirements_present() {
   has_node
   gh_bottle
   publishes mattpocock/skills to-prd
-  # The setup skill uses gh and the skills, which this run installs.
-  has_claude 'gh --version > /dev/null && [ -d "$HOME/.agents/skills/to-prd" ]'
+  mkdir -p "$HOME/.claude/skills"
+  ln -s ../../.agents/skills/tdd "$HOME/.claude/skills/tdd"
+  # The setup skill uses gh and the skills, which this run installs and
+  # Links into the Target repo, where the session runs, and Claude Code
+  # shows each skill once.
+  has_claude 'gh --version > /dev/null && [ -d "$HOME/.agents/skills/to-prd" ] &&
+    [ -L .claude/skills/to-prd ] && [ ! -L "$HOME/.claude/skills/tdd" ]'
   git_repo repo
 
   run -0 bootstrap repo --yes
