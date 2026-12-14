@@ -127,7 +127,7 @@ Each skill in the store from a Skill source gets an absolute link, `TARGET/.clau
 
 ### 4. Remove duplicate global links
 
-Links in Claude Code's global skills folder, `~/.claude/skills`, that point into the store for those same skills are removed and reported, so Claude Code doesn't show a skill twice. Anything else there is left alone.
+Links in Claude Code's global skills folder, `~/.claude/skills`, that point into the store for a skill the Target repo now Links are removed and reported, so Claude Code doesn't show that skill twice. Anything else there is left alone, including the global link for a skill whose name the Target repo has taken for something else, so that it isn't Linked there.
 
 ### 5. Run setup
 

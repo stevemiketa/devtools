@@ -1024,6 +1024,21 @@ requirements_present() {
   [ "$(ls "$HOME/.agents/skills")" = "$(printf '%s\n' find-skills grill-me tdd)" ]
 }
 
+@test "a global Claude Code link for a skill the Target repo doesn't Link, because its name is taken there, is left alone" {
+  requirements_present
+  git_repo repo
+  mkdir -p repo/.claude/skills/tdd "$HOME/.claude/skills"
+  echo "The repo's own tdd." >repo/.claude/skills/tdd/SKILL.md
+  ln -s ../../.agents/skills/grill-me "$HOME/.claude/skills/grill-me"
+  ln -s ../../.agents/skills/tdd "$HOME/.claude/skills/tdd"
+
+  run -0 bootstrap repo
+
+  has_line "bootstrap: removed the global link $HOME/.claude/skills/grill-me, so that Claude Code doesn't show grill-me twice"
+  [ "$(readlink "$HOME/.claude/skills/tdd")" = ../../.agents/skills/tdd ]
+  [ "$(ls "$HOME/.claude/skills")" = tdd ]
+}
+
 # Setup ------------------------------------------------------------------------
 
 @test "in a Target repo that isn't set up, bootstrap runs the setup skill in a Claude Code session there" {

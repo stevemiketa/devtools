@@ -90,13 +90,20 @@ link_skills() {
   done
 }
 
-# remove_global_links SOURCE...: remove each link in Claude Code's global
-# skills folder, ~/.claude/skills, to a skill in the Skill store from one of
-# the Skill sources SOURCE, and report it: each Target repo Links those, so
-# Claude Code would show them twice. Leaves anything else there alone.
+# remove_global_links TARGET SOURCE...: remove each link in Claude Code's
+# global skills folder, ~/.claude/skills, to a skill in the Skill store from
+# one of the Skill sources SOURCE that the Target repo TARGET Links, and
+# report it: Claude Code would show that skill twice there. Leaves anything
+# else there alone, such as the link to a skill whose name TARGET has taken
+# for something else.
 remove_global_links() {
-  local linked entry name
-  linked=$(skills_in_store "$@")
+  local target=$1 linked="" entry name
+  shift
+  for name in $(skills_in_store "$@"); do
+    if is_store_link "$target/.claude/skills/$name" "$name"; then
+      linked="$linked $name"
+    fi
+  done
   for entry in "$HOME/.claude/skills"/*; do
     for name in $linked; do
       if is_store_link "$entry" "$name"; then

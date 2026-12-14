@@ -70,7 +70,7 @@ main() {
   ensure_requirements "$confirm" "${REQUIREMENTS[@]}"
   install_skills "${SKILL_SOURCES[@]}"
   link_skills "$target" "${SKILL_SOURCES[@]}"
-  remove_global_links "${SKILL_SOURCES[@]}"
+  remove_global_links "$target" "${SKILL_SOURCES[@]}"
   # Setup stays last: it sets up the skills the steps before it put in place.
   run_setup "$target"
 }
