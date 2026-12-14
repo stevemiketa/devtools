@@ -3,8 +3,8 @@
 #
 #   bootstrap [TARGET] [--yes]
 #
-# TARGET defaults to the current directory. --yes installs missing
-# Requirements without asking. Stops at the first failure; every step checks
+# TARGET defaults to the current directory, and can be any folder inside the
+# Target repo. --yes installs missing Requirements without asking. Stops at the first failure; every step checks
 # before acting, so running it again carries on where it stopped.
 set -euo pipefail
 
