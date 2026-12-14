@@ -174,7 +174,7 @@ CI ([`.github/workflows/check.yml`](.github/workflows/check.yml)) runs `make che
 | `bin/` | the Tools; `./install` links each into `~/bin` |
 | `lib/requirements.sh` | one definition per Requirement, and `ensure_requirements` |
 | `lib/skills.sh` | Installing into the Skill store, Linking, and the pinned `skills` CLI version |
-| `lib/messages.sh` | the `info`, `warn` and `die` messages every Tool prints |
+| `lib/messages.sh` | the `info`, `warn` and `die` messages every Tool prints, and its `continue? [y/N]` question (`ask`) |
 | `config/devtools` | the shell startup Configuration that install copies to `~/.dotfiles/devtools` |
 | `install`, `check` | install and uninstall; lint and test |
 | `test/` | the bats tests |

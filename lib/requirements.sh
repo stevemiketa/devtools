@@ -334,16 +334,3 @@ describe_too_old() {
   printf '%s at %s is version %s, but %s or later is required\n' \
     "${req_commands%% *}" "$req_path" "${req_found:-unknown}" "$req_minimum"
 }
-
-# ask QUESTION: ask a yes/no question on stderr; succeed when the answer is yes.
-# Echoes the answer when it doesn't come from a terminal, to keep logs readable.
-ask() {
-  local answer=""
-  printf '%s: %s [y/N] ' "${0##*/}" "$1" >&2
-  read -r answer || true
-  [ -t 0 ] || printf '%s\n' "$answer" >&2
-  case $answer in
-    [yY] | [yY][eE][sS]) return 0 ;;
-    *) return 1 ;;
-  esac
-}
