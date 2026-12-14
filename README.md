@@ -85,7 +85,7 @@ After checking `TARGET`, the Bootstrap runs these steps in order.
 
 A Requirement is present when its commands are on `PATH` at the required version or later, wherever they came from, such as a Node from nvm. A command that's found but can't report its version counts as missing, like macOS's `git` before the Command Line Tools are installed.
 
-`bootstrap` checks every Requirement first. If any are missing, it lists them and asks `continue? [y/N]` once; declining stops it without installing anything. It then installs them in the table's order. After installing Homebrew or Claude Code, it adds them to its own `PATH`, so the later steps find them in the same run. gh is installed, but never logged in.
+`bootstrap` checks every Requirement first. If any are missing, it lists them and asks `continue? [y/N]` once; declining stops it without installing anything. It then installs them in the table's order, checking each one again just before. One that's present by then is skipped, such as git, which Homebrew's prerequisites bring on Linux and the Command Line Tools bring on macOS. After installing Homebrew or Claude Code, it adds them to its own `PATH`, so the later steps find them in the same run. gh is installed, but never logged in.
 
 - **Homebrew:** `bootstrap` runs `sudo -v` first. On Linux it then installs Homebrew's prerequisites with `sudo apt-get` (`apt-get update`, then `build-essential procps curl file git`) or `sudo dnf` (the `development-tools` group, then `procps-ng curl file git`). Last, it runs Homebrew's official installer unattended, which on macOS also installs the Xcode Command Line Tools.
 - **Claude Code:** its official installer puts `claude` in `~/.local/bin`, on macOS and Linux alike.

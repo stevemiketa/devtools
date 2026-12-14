@@ -126,6 +126,29 @@ installs_the_rest_with_homebrew() {
   gh_bottle
 }
 
+# brings_git_with_it: print a script that puts a working git (see
+# git_2_54) on PATH, where the system's own would be, for a fake that
+# installs git as a side effect, such as Homebrew's installer bringing the
+# Command Line Tools.
+brings_git_with_it() {
+  fake_in "$BATS_TEST_TMPDIR/system-git" git "$(git_2_54)"
+  printf 'cp %q %q\n' "$BATS_TEST_TMPDIR/system-git/git" "$FAKES/git"
+}
+
+# sudo_runs_commands: a fake sudo that, after `sudo -v`, runs the command
+# it's given, with any NAME=VALUE before it in its environment, as the real
+# one does.
+sudo_runs_commands() {
+  fake sudo '[ "$1" = -v ] || exec env "$@"'
+}
+
+# package_manager NAME: a fake Linux package manager NAME, apt-get or dnf,
+# that brings a working git with it whenever it installs git (see
+# brings_git_with_it).
+package_manager() {
+  fake "$1" "case \" \$* \" in *' git '*) $(brings_git_with_it) ;; esac"
+}
+
 # ignored_by REPO PATH: print the ignore file through which git ignores PATH
 # in the git repository REPO, as the system's real git reports it, or nothing
 # when git doesn't ignore PATH.
@@ -290,10 +313,31 @@ requirements_present() {
   [ "$(brew_changes)" = "$(printf '%s\n' "brew install git" "brew install node" "brew install gh")" ]
 }
 
-@test "on Debian or Ubuntu without Homebrew, sudo apt-get installs Homebrew's prerequisites, then Homebrew's installer runs" {
-  on_linux
-  fake apt-get
+@test "on a Mac, git that came with the Command Line Tools, which Homebrew's installer installs, is skipped rather than installed again" {
+  # Until the Command Line Tools are installed, macOS's /usr/bin/git only
+  # asks to install them.
+  fake git 'echo "xcode-select: note: No developer tools were found, requesting install." >&2; exit 1'
   fake sudo
+  homebrew_installer "$(brings_git_with_it)"
+  installs_the_rest_with_homebrew
+  has_claude
+  git_repo repo
+
+  run -0 bootstrap repo --yes
+
+  [ "$output" = "$(printf '%s\n' \
+    "bootstrap: missing Requirements to install: Homebrew, git, Node 22.20 or later, gh" \
+    "bootstrap: installing Homebrew" \
+    "bootstrap: skipping git: it's present now" \
+    "bootstrap: installing Node" \
+    "bootstrap: installing gh")" ]
+  [ "$(brew_changes)" = "$(printf '%s\n' "brew install node" "brew install gh")" ]
+}
+
+@test "on Debian or Ubuntu without Homebrew, sudo apt-get installs Homebrew's prerequisites, then Homebrew's installer runs, and git from apt-get isn't installed again" {
+  on_linux
+  package_manager apt-get
+  sudo_runs_commands
   homebrew_installer
   installs_the_rest_with_homebrew
   has_claude
@@ -307,13 +351,14 @@ requirements_present() {
     "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential procps curl file git" \
     "curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh" \
     "homebrew-installer NONINTERACTIVE=1")" ]
-  [ "$(brew_changes)" = "$(printf '%s\n' "brew install git" "brew install node" "brew install gh")" ]
+  has_line "bootstrap: skipping git: it's present now"
+  [ "$(brew_changes)" = "$(printf '%s\n' "brew install node" "brew install gh")" ]
 }
 
-@test "on Fedora or RHEL without Homebrew, sudo dnf installs Homebrew's prerequisites, git included, then Homebrew's installer runs" {
+@test "on Fedora or RHEL without Homebrew, sudo dnf installs Homebrew's prerequisites, git included, then Homebrew's installer runs, and git from dnf isn't installed again" {
   on_linux
-  fake dnf
-  fake sudo
+  package_manager dnf
+  sudo_runs_commands
   homebrew_installer
   installs_the_rest_with_homebrew
   has_claude
@@ -327,7 +372,8 @@ requirements_present() {
     "sudo dnf -y install procps-ng curl file git" \
     "curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh" \
     "homebrew-installer NONINTERACTIVE=1")" ]
-  [ "$(brew_changes)" = "$(printf '%s\n' "brew install git" "brew install node" "brew install gh")" ]
+  has_line "bootstrap: skipping git: it's present now"
+  [ "$(brew_changes)" = "$(printf '%s\n' "brew install node" "brew install gh")" ]
 }
 
 @test "an unsupported operating system stops the run before asking or installing anything, whether or not Homebrew is present" {

@@ -172,33 +172,35 @@ requirement_bats_core() {
 #
 # Check every REQUIREMENT without changing anything. List the missing ones
 # and the too-old ones that Homebrew installed, then ask once whether to
-# continue (--ask) or don't ask (--yes). Then install the missing ones and
-# upgrade the too-old ones with `brew upgrade`, in order.
+# continue (--ask) or don't ask (--yes). Then, in order, check each of them
+# again and act on what's found by then: install it when it's missing,
+# upgrade it with `brew upgrade` when it's too old, and skip it when it's
+# present, because installing an earlier one brought it.
 #
 # Stops the Tool, through die, on an unsupported platform, when the user
 # declines, when a missing Requirement can't be installed on this machine, or
 # when a too-old Requirement wasn't installed by Homebrew.
 ensure_requirements() {
-  local confirm=$1 requirement missing="" too_old="" plan="" step action formula
+  local confirm=$1 requirement planned missing="" too_old="" action formula
   shift
   ensure_supported_platform
+  planned=()
   for requirement in "$@"; do
     check_requirement "$requirement"
     case $req_state in
+      present) continue ;;
       missing)
         [ -z "$req_installable" ] || "$req_installable"
         missing="$missing${missing:+, }$(describe_requirement)"
-        plan="$plan install:$requirement"
         ;;
       too-old)
-        homebrew_formula "$req_path" >/dev/null ||
-          die "$(describe_too_old). Homebrew didn't install it, so upgrade it yourself, then run ${0##*/} again."
+        stop_unless_homebrews
         too_old="$too_old${too_old:+; }$(describe_too_old)"
-        plan="$plan upgrade:$requirement"
         ;;
     esac
+    planned+=("$requirement")
   done
-  [ -n "$plan" ] || return 0
+  [ ${#planned[@]} -gt 0 ] || return 0
 
   [ -z "$missing" ] || info "missing Requirements to install: $missing"
   [ -z "$too_old" ] || info "too-old Requirements to upgrade with Homebrew: $too_old"
@@ -206,11 +208,17 @@ ensure_requirements() {
     die "stopped without installing anything"
   fi
 
-  for step in $plan; do
-    requirement=${step#*:}
+  for requirement in "${planned[@]}"; do
+    # Installing an earlier Requirement can bring this one with it, such as
+    # git with Homebrew's prerequisites on Linux, or with the Command Line
+    # Tools that Homebrew's installer installs on macOS.
     check_requirement "$requirement"
-    case $step in
-      install:*)
+    case $req_state in
+      present)
+        info "skipping $req_label: it's present now"
+        continue
+        ;;
+      missing)
         action=installing
         info "$action $req_label"
         if [ -n "$req_install" ]; then
@@ -219,7 +227,8 @@ ensure_requirements() {
           brew install "$req_formula" || die "brew install $req_formula failed"
         fi
         ;;
-      upgrade:*)
+      too-old)
+        stop_unless_homebrews
         action=upgrading
         info "$action $req_label"
         formula=$(homebrew_formula "$req_path")
@@ -235,6 +244,14 @@ ensure_requirements() {
       too-old) die "$(describe_too_old), even after $action it" ;;
     esac
   done
+}
+
+# stop_unless_homebrews: stop the Tool, through die, unless Homebrew
+# installed the copy found of the loaded too-old Requirement. Only Homebrew's
+# copies are upgraded; any other is left to the user's own version manager.
+stop_unless_homebrews() {
+  homebrew_formula "$req_path" >/dev/null ||
+    die "$(describe_too_old). Homebrew didn't install it, so upgrade it yourself, then run ${0##*/} again."
 }
 
 # homebrew_formula PATH: print the Homebrew formula that the command at PATH

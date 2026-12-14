@@ -149,16 +149,19 @@ SHELLENV
 esac'
 }
 
-# homebrew_installer: serve Homebrew's official installer for a fake curl
-# (see `serve`). Run with bash, it installs the fake Homebrew (see
+# homebrew_installer [SCRIPT]: serve Homebrew's official installer for a
+# fake curl (see `serve`). Run with bash, it installs the fake Homebrew (see
 # fake_homebrew) at $BREW_PREFIX but leaves PATH alone, like the real one.
 # Each run is recorded as a call of homebrew-installer (see `calls`), with
 # the NONINTERACTIVE it ran with: the real one runs unattended when it's 1.
+# SCRIPT, bash, runs as part of the installer, for what else it installs,
+# such as the Command Line Tools on macOS.
 homebrew_installer() {
   local download=$BATS_TEST_TMPDIR/homebrew-download
   lay_out_homebrew "$download"
   serve https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh "
 printf '%s\n' \"homebrew-installer NONINTERACTIVE=\${NONINTERACTIVE-}\" >> '$CALLS'
+${1:-}
 [ -e '$BREW_PREFIX' ] || mv '$download' '$BREW_PREFIX'"
 }
 
