@@ -19,7 +19,7 @@ setup() {
 }
 
 bootstrap() {
-  "$REPO/bin/bootstrap" "$@"
+  "$REPO/bin/devtools-bootstrap" "$@"
 }
 
 # Each of the Bootstrap's Requirements, present at a version it accepts. The
@@ -172,13 +172,13 @@ requirements_present() {
   mkdir -p plain/sub
 
   run -1 bootstrap plain
-  [ "$output" = "bootstrap: plain is not a git repository" ]
+  [ "$output" = "devtools-bootstrap: plain is not a git repository" ]
 
   run -1 bootstrap plain/sub
-  [ "$output" = "bootstrap: plain/sub is not a git repository" ]
+  [ "$output" = "devtools-bootstrap: plain/sub is not a git repository" ]
 
   run -1 bootstrap missing
-  [ "$output" = "bootstrap: missing is not a git repository" ]
+  [ "$output" = "devtools-bootstrap: missing is not a git repository" ]
 
   [ -z "$(calls)" ]
 }
@@ -223,7 +223,7 @@ requirements_present() {
 
   cd ../plain
   run -1 bootstrap
-  [ "$output" = "bootstrap: $BATS_TEST_TMPDIR/plain is not a git repository" ]
+  [ "$output" = "devtools-bootstrap: $BATS_TEST_TMPDIR/plain is not a git repository" ]
 }
 
 @test "bootstrap PATH targets PATH, wherever it runs from" {
@@ -240,10 +240,10 @@ requirements_present() {
   git_repo repo
 
   run -1 bootstrap repo --bogus
-  [ "$output" = "bootstrap: usage: bootstrap [TARGET] [--yes]" ]
+  [ "$output" = "devtools-bootstrap: usage: devtools-bootstrap [TARGET] [--yes]" ]
 
   run -1 bootstrap repo repo
-  [ "$output" = "bootstrap: usage: bootstrap [TARGET] [--yes]" ]
+  [ "$output" = "devtools-bootstrap: usage: devtools-bootstrap [TARGET] [--yes]" ]
 
   [ -z "$(calls)" ]
 }
@@ -256,9 +256,9 @@ requirements_present() {
   run -1 bootstrap repo <<<n
 
   [ "$output" = "$(printf '%s\n' \
-    "bootstrap: missing Requirements to install: Node 22.20 or later, gh, Claude Code" \
-    "bootstrap: continue? [y/N] n" \
-    "bootstrap: stopped without installing anything")" ]
+    "devtools-bootstrap: missing Requirements to install: Node 22.20 or later, gh, Claude Code" \
+    "devtools-bootstrap: continue? [y/N] n" \
+    "devtools-bootstrap: stopped without installing anything")" ]
   [ "$(brew_changes)" = "" ]
 }
 
@@ -286,9 +286,9 @@ requirements_present() {
   run -0 bootstrap repo --yes </dev/null
 
   [ "$output" = "$(printf '%s\n' \
-    "bootstrap: missing Requirements to install: Node 22.20 or later, gh" \
-    "bootstrap: installing Node" \
-    "bootstrap: installing gh")" ]
+    "devtools-bootstrap: missing Requirements to install: Node 22.20 or later, gh" \
+    "devtools-bootstrap: installing Node" \
+    "devtools-bootstrap: installing gh")" ]
   [ "$(brew_changes)" = "$(printf '%s\n' "brew install node" "brew install gh")" ]
 }
 
@@ -302,11 +302,11 @@ requirements_present() {
   run -1 bootstrap repo --yes
 
   [ "$output" = "$(printf '%s\n' \
-    "bootstrap: missing Requirements to install: Node 22.20 or later, gh" \
-    "bootstrap: installing Node" \
-    "bootstrap: installing gh" \
+    "devtools-bootstrap: missing Requirements to install: Node 22.20 or later, gh" \
+    "devtools-bootstrap: installing Node" \
+    "devtools-bootstrap: installing gh" \
     'Error: No available formula with the name "gh".' \
-    "bootstrap: brew install gh failed")" ]
+    "devtools-bootstrap: brew install gh failed")" ]
 
   gh_bottle
   forget_calls
@@ -362,11 +362,11 @@ requirements_present() {
   run -0 bootstrap repo --yes
 
   [ "$output" = "$(printf '%s\n' \
-    "bootstrap: missing Requirements to install: Homebrew, git, Node 22.20 or later, gh" \
-    "bootstrap: installing Homebrew" \
-    "bootstrap: skipping git: it's present now" \
-    "bootstrap: installing Node" \
-    "bootstrap: installing gh")" ]
+    "devtools-bootstrap: missing Requirements to install: Homebrew, git, Node 22.20 or later, gh" \
+    "devtools-bootstrap: installing Homebrew" \
+    "devtools-bootstrap: skipping git: it's present now" \
+    "devtools-bootstrap: installing Node" \
+    "devtools-bootstrap: installing gh")" ]
   [ "$(brew_changes)" = "$(printf '%s\n' "brew install node" "brew install gh")" ]
 }
 
@@ -387,7 +387,7 @@ requirements_present() {
     "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential procps curl file git" \
     "curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh" \
     "homebrew-installer NONINTERACTIVE=1")" ]
-  has_line "bootstrap: skipping git: it's present now"
+  has_line "devtools-bootstrap: skipping git: it's present now"
   [ "$(brew_changes)" = "$(printf '%s\n' "brew install node" "brew install gh")" ]
 }
 
@@ -408,7 +408,7 @@ requirements_present() {
     "sudo dnf -y install procps-ng curl file git" \
     "curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh" \
     "homebrew-installer NONINTERACTIVE=1")" ]
-  has_line "bootstrap: skipping git: it's present now"
+  has_line "devtools-bootstrap: skipping git: it's present now"
   [ "$(brew_changes)" = "$(printf '%s\n' "brew install node" "brew install gh")" ]
 }
 
@@ -420,11 +420,11 @@ requirements_present() {
   git_repo repo
 
   run -1 bootstrap repo <<<y
-  [ "$output" = "bootstrap: FreeBSD is unsupported. bootstrap runs only on macOS, and on Linux with apt-get or dnf." ]
+  [ "$output" = "devtools-bootstrap: FreeBSD is unsupported. devtools-bootstrap runs only on macOS, and on Linux with apt-get or dnf." ]
 
   fake_homebrew
   run -1 bootstrap repo <<<y
-  [ "$output" = "bootstrap: FreeBSD is unsupported. bootstrap runs only on macOS, and on Linux with apt-get or dnf." ]
+  [ "$output" = "devtools-bootstrap: FreeBSD is unsupported. devtools-bootstrap runs only on macOS, and on Linux with apt-get or dnf." ]
 
   [ "$(calls sudo curl homebrew-installer)" = "" ]
   [ "$(brew_changes)" = "" ]
@@ -438,11 +438,11 @@ requirements_present() {
   git_repo repo
 
   run -1 bootstrap repo <<<y
-  [ "$output" = "bootstrap: a Linux distro without apt-get or dnf is unsupported. bootstrap runs only on macOS, and on Linux with apt-get or dnf." ]
+  [ "$output" = "devtools-bootstrap: a Linux distro without apt-get or dnf is unsupported. devtools-bootstrap runs only on macOS, and on Linux with apt-get or dnf." ]
 
   fake_homebrew
   run -1 bootstrap repo <<<y
-  [ "$output" = "bootstrap: a Linux distro without apt-get or dnf is unsupported. bootstrap runs only on macOS, and on Linux with apt-get or dnf." ]
+  [ "$output" = "devtools-bootstrap: a Linux distro without apt-get or dnf is unsupported. devtools-bootstrap runs only on macOS, and on Linux with apt-get or dnf." ]
 
   [ "$(calls sudo curl homebrew-installer)" = "" ]
   [ "$(brew_changes)" = "" ]
@@ -456,7 +456,7 @@ requirements_present() {
 
   run -1 bootstrap repo <<<y
 
-  [ "$output" = "bootstrap: Homebrew is missing, and it can no longer be installed on Intel Macs: its installer supports only Apple Silicon." ]
+  [ "$output" = "devtools-bootstrap: Homebrew is missing, and it can no longer be installed on Intel Macs: its installer supports only Apple Silicon." ]
   [ "$(calls sudo curl homebrew-installer)" = "" ]
 }
 
@@ -482,7 +482,7 @@ requirements_present() {
 
   run -1 bootstrap repo <<<y
 
-  [ "$output" = "bootstrap: Homebrew is missing, and this shell runs under Rosetta, where Homebrew's installer takes this Mac for an Intel Mac and refuses it. Run bootstrap again from a native arm64 terminal." ]
+  [ "$output" = "devtools-bootstrap: Homebrew is missing, and this shell runs under Rosetta, where Homebrew's installer takes this Mac for an Intel Mac and refuses it. Run devtools-bootstrap again from a native arm64 terminal." ]
   [ "$(calls sudo curl homebrew-installer)" = "" ]
 }
 
@@ -536,13 +536,13 @@ requirements_present() {
   run -0 bootstrap repo <<<y
 
   [ "$output" = "$(printf '%s\n' \
-    "bootstrap: missing Requirements to install: Homebrew, git, Node 22.20 or later, gh, Claude Code" \
-    "bootstrap: continue? [y/N] y" \
-    "bootstrap: installing Homebrew" \
-    "bootstrap: installing git" \
-    "bootstrap: installing Node" \
-    "bootstrap: installing gh" \
-    "bootstrap: installing Claude Code")" ]
+    "devtools-bootstrap: missing Requirements to install: Homebrew, git, Node 22.20 or later, gh, Claude Code" \
+    "devtools-bootstrap: continue? [y/N] y" \
+    "devtools-bootstrap: installing Homebrew" \
+    "devtools-bootstrap: installing git" \
+    "devtools-bootstrap: installing Node" \
+    "devtools-bootstrap: installing gh" \
+    "devtools-bootstrap: installing Claude Code")" ]
   [ "$(calls gh)" = "gh --version" ]
 }
 
@@ -557,9 +557,9 @@ requirements_present() {
   run -1 bootstrap repo <<<n
 
   [ "$output" = "$(printf '%s\n' \
-    "bootstrap: missing Requirements to install: Homebrew, git, Node 22.20 or later, gh, Claude Code" \
-    "bootstrap: continue? [y/N] n" \
-    "bootstrap: stopped without installing anything")" ]
+    "devtools-bootstrap: missing Requirements to install: Homebrew, git, Node 22.20 or later, gh, Claude Code" \
+    "devtools-bootstrap: continue? [y/N] n" \
+    "devtools-bootstrap: stopped without installing anything")" ]
   [ "$(calls sudo curl)" = "" ]
 }
 
@@ -574,10 +574,10 @@ requirements_present() {
   run -1 bootstrap repo --yes
 
   [ "$output" = "$(printf '%s\n' \
-    "bootstrap: missing Requirements to install: Homebrew, git, Node 22.20 or later, gh" \
-    "bootstrap: installing Homebrew" \
+    "devtools-bootstrap: missing Requirements to install: Homebrew, git, Node 22.20 or later, gh" \
+    "devtools-bootstrap: installing Homebrew" \
     "sudo: 3 incorrect password attempts" \
-    "bootstrap: installing Homebrew needs sudo")" ]
+    "devtools-bootstrap: installing Homebrew needs sudo")" ]
   [ "$(calls sudo curl homebrew-installer)" = "sudo -v" ]
 }
 
@@ -592,10 +592,10 @@ requirements_present() {
   run -1 bootstrap repo --yes
 
   [ "$output" = "$(printf '%s\n' \
-    "bootstrap: missing Requirements to install: Claude Code" \
-    "bootstrap: installing Claude Code" \
+    "devtools-bootstrap: missing Requirements to install: Claude Code" \
+    "devtools-bootstrap: installing Claude Code" \
     "curl: (6) Could not resolve host: claude.ai" \
-    "bootstrap: couldn't download Claude Code's installer from https://claude.ai/install.sh")" ]
+    "devtools-bootstrap: couldn't download Claude Code's installer from https://claude.ai/install.sh")" ]
 }
 
 @test "a failing official installer stops the run with a clear message" {
@@ -609,10 +609,10 @@ requirements_present() {
   run -1 bootstrap repo --yes
 
   [ "$output" = "$(printf '%s\n' \
-    "bootstrap: missing Requirements to install: Homebrew, git, Node 22.20 or later, gh" \
-    "bootstrap: installing Homebrew" \
+    "devtools-bootstrap: missing Requirements to install: Homebrew, git, Node 22.20 or later, gh" \
+    "devtools-bootstrap: installing Homebrew" \
     'Insufficient permissions to install Homebrew to "/opt/homebrew"' \
-    "bootstrap: Homebrew's installer failed")" ]
+    "devtools-bootstrap: Homebrew's installer failed")" ]
 }
 
 @test "Requirements found on PATH at their required version are left alone, even outside Homebrew" {
@@ -643,8 +643,8 @@ requirements_present() {
   run -0 bootstrap repo --yes
 
   [ "$output" = "$(printf '%s\n' \
-    "bootstrap: too-old Requirements to upgrade with Homebrew: node at $BREW_PREFIX/bin/node is version 22.10.0, but 22.20 or later is required" \
-    "bootstrap: upgrading Node")" ]
+    "devtools-bootstrap: too-old Requirements to upgrade with Homebrew: node at $BREW_PREFIX/bin/node is version 22.10.0, but 22.20 or later is required" \
+    "devtools-bootstrap: upgrading Node")" ]
   [ "$(brew_changes)" = "brew upgrade node@22" ]
   [ "$(node --version)" = "v22.21.0" ]
 }
@@ -664,9 +664,9 @@ requirements_present() {
   run -1 bootstrap repo --yes
 
   [ "$output" = "$(printf '%s\n' \
-    "bootstrap: too-old Requirements to upgrade with Homebrew: node at $BREW_PREFIX/bin/node is version 20.11.0, but 22.20 or later is required" \
-    "bootstrap: upgrading Node" \
-    "bootstrap: node at $BREW_PREFIX/bin/node is version 20.19.5, but 22.20 or later is required, even after upgrading it")" ]
+    "devtools-bootstrap: too-old Requirements to upgrade with Homebrew: node at $BREW_PREFIX/bin/node is version 20.11.0, but 22.20 or later is required" \
+    "devtools-bootstrap: upgrading Node" \
+    "devtools-bootstrap: node at $BREW_PREFIX/bin/node is version 20.19.5, but 22.20 or later is required, even after upgrading it")" ]
 }
 
 @test "a Requirement still missing after installing it stops the run" {
@@ -681,9 +681,9 @@ requirements_present() {
   run -1 bootstrap repo --yes
 
   [ "$output" = "$(printf '%s\n' \
-    "bootstrap: missing Requirements to install: gh" \
-    "bootstrap: installing gh" \
-    "bootstrap: gh still isn't on PATH, even after installing it")" ]
+    "devtools-bootstrap: missing Requirements to install: gh" \
+    "devtools-bootstrap: installing gh" \
+    "devtools-bootstrap: gh still isn't on PATH, even after installing it")" ]
 }
 
 @test "a too-old Requirement that Homebrew didn't install stops the run, naming the command, path, version found and version required" {
@@ -696,7 +696,7 @@ requirements_present() {
 
   run -1 bootstrap repo --yes
 
-  [ "$output" = "bootstrap: node at $NVM_BIN/node is version 22.19.0, but 22.20 or later is required. Homebrew didn't install it, so upgrade it yourself, then run bootstrap again." ]
+  [ "$output" = "devtools-bootstrap: node at $NVM_BIN/node is version 22.19.0, but 22.20 or later is required. Homebrew didn't install it, so upgrade it yourself, then run devtools-bootstrap again." ]
   [ "$(brew_changes)" = "" ]
 }
 
@@ -713,7 +713,7 @@ requirements_present() {
 
   run -1 bootstrap repo --yes
 
-  [ "$output" = "bootstrap: node at $BREW_PREFIX/bin/node is version 20.11.0, but 22.20 or later is required. Homebrew didn't install it, so upgrade it yourself, then run bootstrap again." ]
+  [ "$output" = "devtools-bootstrap: node at $BREW_PREFIX/bin/node is version 20.11.0, but 22.20 or later is required. Homebrew didn't install it, so upgrade it yourself, then run devtools-bootstrap again." ]
   [ "$(brew_changes)" = "" ]
 }
 
@@ -736,7 +736,7 @@ requirements_present() {
 
   run -0 bootstrap repo
 
-  has_line "bootstrap: installing skills from mattpocock/skills: grill-me, tdd"
+  has_line "devtools-bootstrap: installing skills from mattpocock/skills: grill-me, tdd"
   [ "$(calls npx)" = "$(printf '%s\n' \
     "npx --yes skills@1.10.1 add mattpocock/skills --list" \
     "npx --yes skills@1.10.1 add mattpocock/skills -g -a codex --skill grill-me tdd -y")" ]
@@ -780,7 +780,7 @@ requirements_present() {
 
   run -0 bootstrap repo
 
-  [ "$output" = "bootstrap: warning: $HOME/.agents/skills/to-prd wasn't installed from mattpocock/skills, so it's left alone" ]
+  [ "$output" = "devtools-bootstrap: warning: $HOME/.agents/skills/to-prd wasn't installed from mattpocock/skills, so it's left alone" ]
   [ "$(calls npx)" = "npx --yes skills@1.10.1 add mattpocock/skills --list" ]
 }
 
@@ -806,7 +806,7 @@ requirements_present() {
   run -1 bootstrap repo
 
   has_line "■  Failed to clone repository"
-  [ "${lines[${#lines[@]}-1]}" = "bootstrap: couldn't list the skills in mattpocock/skills" ]
+  [ "${lines[${#lines[@]}-1]}" = "devtools-bootstrap: couldn't list the skills in mattpocock/skills" ]
   [ "$(calls npx)" = "npx --yes skills@1.10.1 add mattpocock/skills --list" ]
 }
 
@@ -819,7 +819,7 @@ requirements_present() {
   run -1 bootstrap repo
 
   has_line "■  Failed to clone repository"
-  [ "${lines[${#lines[@]}-1]}" = "bootstrap: installing skills from mattpocock/skills failed" ]
+  [ "${lines[${#lines[@]}-1]}" = "devtools-bootstrap: installing skills from mattpocock/skills failed" ]
   [ ! -e "$HOME/.agents/skills/to-prd" ]
 
   online
@@ -837,7 +837,7 @@ requirements_present() {
 
   run -1 bootstrap repo
 
-  [ "${lines[${#lines[@]}-1]}" = "bootstrap: found no skill names in the skills CLI's listing of mattpocock/skills" ]
+  [ "${lines[${#lines[@]}-1]}" = "devtools-bootstrap: found no skill names in the skills CLI's listing of mattpocock/skills" ]
   [ "$(calls npx)" = "npx --yes skills@1.10.1 add mattpocock/skills --list" ]
 }
 
@@ -863,9 +863,9 @@ requirements_present() {
 
   run -0 bootstrap repo --yes
 
-  [ "${lines[0]}" = "bootstrap: missing Requirements to install: Node 22.20 or later" ]
-  [ "${lines[1]}" = "bootstrap: installing Node" ]
-  [ "${lines[2]}" = "bootstrap: installing skills from mattpocock/skills: to-prd" ]
+  [ "${lines[0]}" = "devtools-bootstrap: missing Requirements to install: Node 22.20 or later" ]
+  [ "${lines[1]}" = "devtools-bootstrap: installing Node" ]
+  [ "${lines[2]}" = "devtools-bootstrap: installing skills from mattpocock/skills: to-prd" ]
   [ "$(calls npx | tail -n 1)" = "npx --yes skills@1.10.1 add mattpocock/skills -g -a codex --skill to-prd -y" ]
 }
 
@@ -968,8 +968,8 @@ requirements_present() {
 
   run -0 bootstrap repo
 
-  has_line "bootstrap: warning: repo/.claude/skills/grill-me isn't a link into the Skill store, so it's left alone and grill-me isn't Linked"
-  has_line "bootstrap: warning: repo/.claude/skills/tdd isn't a link into the Skill store, so it's left alone and tdd isn't Linked"
+  has_line "devtools-bootstrap: warning: repo/.claude/skills/grill-me isn't a link into the Skill store, so it's left alone and grill-me isn't Linked"
+  has_line "devtools-bootstrap: warning: repo/.claude/skills/tdd isn't a link into the Skill store, so it's left alone and tdd isn't Linked"
   [ "$(cat repo/.claude/skills/grill-me/SKILL.md)" = "The repo's own grill-me." ]
   [ "$(readlink repo/.claude/skills/tdd)" = "$BATS_TEST_TMPDIR/elsewhere" ]
   [ -z "$(ls -A elsewhere)" ]
@@ -1018,8 +1018,8 @@ requirements_present() {
   run -0 bootstrap repo
 
   [ "$output" = "$(printf '%s\n' \
-    "bootstrap: removed the global link $HOME/.claude/skills/grill-me, so that Claude Code doesn't show grill-me twice" \
-    "bootstrap: removed the global link $HOME/.claude/skills/tdd, so that Claude Code doesn't show tdd twice")" ]
+    "devtools-bootstrap: removed the global link $HOME/.claude/skills/grill-me, so that Claude Code doesn't show grill-me twice" \
+    "devtools-bootstrap: removed the global link $HOME/.claude/skills/tdd, so that Claude Code doesn't show tdd twice")" ]
   [ "$(ls "$HOME/.claude/skills")" = "$(printf '%s\n' find-skills my-skill other)" ]
   [ "$(ls "$HOME/.agents/skills")" = "$(printf '%s\n' find-skills grill-me tdd)" ]
 }
@@ -1034,7 +1034,7 @@ requirements_present() {
 
   run -0 bootstrap repo
 
-  has_line "bootstrap: removed the global link $HOME/.claude/skills/grill-me, so that Claude Code doesn't show grill-me twice"
+  has_line "devtools-bootstrap: removed the global link $HOME/.claude/skills/grill-me, so that Claude Code doesn't show grill-me twice"
   [ "$(readlink "$HOME/.claude/skills/tdd")" = ../../.agents/skills/tdd ]
   [ "$(ls "$HOME/.claude/skills")" = tdd ]
 }
@@ -1073,8 +1073,8 @@ requirements_present() {
   run -0 bootstrap repo
 
   [ "$output" = "$(printf '%s\n' \
-    'bootstrap: skipping setup: repo/AGENTS.md already has a "## Agent skills" section' \
-    'bootstrap: to run setup yourself: cd repo && claude "/setup-matt-pocock-skills"')" ]
+    'devtools-bootstrap: skipping setup: repo/AGENTS.md already has a "## Agent skills" section' \
+    'devtools-bootstrap: to run setup yourself: cd repo && claude "/setup-matt-pocock-skills"')" ]
   [ "$(sessions)" = "" ]
 }
 
@@ -1086,8 +1086,8 @@ requirements_present() {
   run -0 bootstrap repo
 
   [ "$output" = "$(printf '%s\n' \
-    'bootstrap: skipping setup: repo/CLAUDE.md already has a "## Agent skills" section' \
-    'bootstrap: to run setup yourself: cd repo && claude "/setup-matt-pocock-skills"')" ]
+    'devtools-bootstrap: skipping setup: repo/CLAUDE.md already has a "## Agent skills" section' \
+    'devtools-bootstrap: to run setup yourself: cd repo && claude "/setup-matt-pocock-skills"')" ]
   [ "$(sessions)" = "" ]
 }
 
@@ -1101,7 +1101,7 @@ requirements_present() {
 
   run -1 bootstrap repo
 
-  [ "$output" = 'bootstrap: setup failed: claude "/setup-matt-pocock-skills" exited with status 1' ]
+  [ "$output" = 'devtools-bootstrap: setup failed: claude "/setup-matt-pocock-skills" exited with status 1' ]
 }
 
 @test "setup runs after every other step, so its session finds what the run installed" {

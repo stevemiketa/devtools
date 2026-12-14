@@ -1,7 +1,7 @@
 #!/bin/bash
-# bootstrap: prepare a Target repo for agent-assisted work.
+# devtools-bootstrap: prepare a Target repo for agent-assisted work.
 #
-#   bootstrap [TARGET] [--yes]
+#   devtools-bootstrap [TARGET] [--yes]
 #
 # TARGET defaults to the current directory, and can be any folder inside the
 # Target repo. --yes installs missing Requirements without asking. Stops at the first failure; every step checks
@@ -47,7 +47,7 @@ SKILL_SOURCES=(
   mattpocock/skills
 )
 
-USAGE="usage: bootstrap [TARGET] [--yes]"
+USAGE="usage: devtools-bootstrap [TARGET] [--yes]"
 
 main() {
   local target="" confirm=--ask arg top

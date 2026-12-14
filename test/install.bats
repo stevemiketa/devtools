@@ -8,27 +8,27 @@ setup() { setup_sandbox; }
 
   run -0 ./install
 
-  [ "$(readlink "$HOME/bin/bootstrap")" = "$REPO/bin/bootstrap" ]
-  has_line "install: installed $HOME/bin/bootstrap"
+  [ "$(readlink "$HOME/bin/devtools-bootstrap")" = "$REPO/bin/devtools-bootstrap" ]
+  has_line "install: installed $HOME/bin/devtools-bootstrap"
 }
 
 @test "a Tool run through its ~/bin link finds the shared modules in the clone" {
   "$REPO/install"
 
   # The Bootstrap refuses this folder through the shared messages module.
-  run -1 "$HOME/bin/bootstrap"
+  run -1 "$HOME/bin/devtools-bootstrap"
 
-  [ "$output" = "bootstrap: $BATS_TEST_TMPDIR is not a git repository" ]
+  [ "$output" = "devtools-bootstrap: $BATS_TEST_TMPDIR is not a git repository" ]
 }
 
 @test "install leaves a ~/bin entry with a Tool's name alone, with a warning naming it" {
   mkdir -p "$HOME/bin"
-  printf '#!/bin/sh\necho mine\n' > "$HOME/bin/bootstrap"
+  printf '#!/bin/sh\necho mine\n' > "$HOME/bin/devtools-bootstrap"
 
   run -0 --separate-stderr "$REPO/install"
 
-  [ "$(cat "$HOME/bin/bootstrap")" = "$(printf '#!/bin/sh\necho mine')" ]
-  [ "$stderr" = "install: warning: $HOME/bin/bootstrap is not a devtools link, so it was left alone" ]
+  [ "$(cat "$HOME/bin/devtools-bootstrap")" = "$(printf '#!/bin/sh\necho mine')" ]
+  [ "$stderr" = "install: warning: $HOME/bin/devtools-bootstrap is not a devtools link, so it was left alone" ]
 }
 
 @test "re-running install changes nothing and succeeds" {
@@ -48,18 +48,18 @@ setup() { setup_sandbox; }
 
   run -0 "$REPO/install" --uninstall
 
-  [ ! -L "$HOME/bin/bootstrap" ]
-  has_line "install: removed $HOME/bin/bootstrap"
+  [ ! -L "$HOME/bin/devtools-bootstrap" ]
+  has_line "install: removed $HOME/bin/devtools-bootstrap"
   [ "$(ls "$HOME/bin")" = "$(printf 'mine\nother-bootstrap')" ]
 }
 
 @test "install --uninstall leaves a ~/bin entry with a Tool's name alone when it isn't devtools' link" {
   mkdir -p "$HOME/bin"
-  ln -s /another/clone/bin/bootstrap "$HOME/bin/bootstrap"
+  ln -s /another/clone/bin/devtools-bootstrap "$HOME/bin/devtools-bootstrap"
 
   run -0 "$REPO/install" --uninstall
 
-  [ "$(readlink "$HOME/bin/bootstrap")" = "/another/clone/bin/bootstrap" ]
+  [ "$(readlink "$HOME/bin/devtools-bootstrap")" = "/another/clone/bin/devtools-bootstrap" ]
 }
 
 @test "install refuses an unknown argument without installing anything" {
@@ -71,8 +71,8 @@ setup() { setup_sandbox; }
 
 @test "make install and make uninstall are shortcuts for ./install" {
   run -0 make -C "$REPO" install
-  [ "$(readlink "$HOME/bin/bootstrap")" = "$REPO/bin/bootstrap" ]
+  [ "$(readlink "$HOME/bin/devtools-bootstrap")" = "$REPO/bin/devtools-bootstrap" ]
 
   run -0 make -C "$REPO" uninstall
-  [ ! -L "$HOME/bin/bootstrap" ]
+  [ ! -L "$HOME/bin/devtools-bootstrap" ]
 }
