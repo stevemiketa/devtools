@@ -227,3 +227,94 @@ setup() { setup_sandbox; }
 
   has_line "■  Failed to clone repository"
 }
+
+@test "a fake git answers ls-remote from the fake GitHub, whatever the case of owner/repo, and fails like the real one for a repo it lacks" {
+  fake git "$(git_script)"
+  publishes mattpocock/skills tdd
+  first=$(commit_of mattpocock/skills)
+
+  run -0 git ls-remote https://github.com/mattpocock/skills.git HEAD
+  [ "$output" = "$(printf '%s\tHEAD' "$first")" ]
+  [[ $first =~ ^[0-9a-f]{40}$ ]]
+
+  publishes mattpocock/skills grill-me
+  run -0 git ls-remote https://github.com/MattPocock/Skills.git HEAD
+  [ "$output" = "$(printf '%s\tHEAD' "$(commit_of mattpocock/skills)")" ]
+  [ "$(commit_of mattpocock/skills)" != "$first" ]
+
+  GIT_TERMINAL_PROMPT=0 run -128 git ls-remote https://github.com/mattpocock/skillz.git HEAD
+  [ "$output" = "fatal: could not read Username for 'https://github.com': terminal prompts disabled" ]
+}
+
+@test "a fake npm installs the fake skills package, which fetches the fake GitHub at a pinned commit into TMPDIR, and Installs from that fetch as skills@1.10.1 does" {
+  fake npm "$(npm_script)"
+  publishes mattpocock/skills grill-me tdd
+  commit=$(commit_of mattpocock/skills)
+  npm install --prefix "$HOME/.local/share/devtools" --save-exact skills@1.10.1 >/dev/null
+
+  run -0 "$REAL_NODE" --input-type=module -e "
+    const skills = '$HOME/.local/share/devtools/node_modules/skills/dist/index.mjs';
+    const { resolveSource, installSkills } = await import(skills);
+    const fetched = await resolveSource('mattpocock/skills', { ref: '$commit' });
+    console.log(fetched.source.commit);
+    for (const skill of fetched.skills) console.log(skill.name, skill.path);
+    await installSkills(fetched, { scope: 'global', agents: ['codex'], skills: ['tdd'], symlinks: 'reject' });
+    await fetched.dispose();"
+
+  [ "$output" = "$(printf '%s\n' "$commit" "grill-me skills/grill-me" "tdd skills/tdd")" ]
+  [ "$(ls "$HOME/.agents/skills")" = tdd ]
+  # As skills@1.10.1 writes a pinned fetch's entry, timestamps aside.
+  [ "$(sed -E 's/"20[0-9-]+T[0-9:.]+Z"/"TIME"/' "$HOME/.agents/.skill-lock.json")" = "{
+  \"dismissed\": {},
+  \"skills\": {
+    \"tdd\": {
+      \"commit\": \"$commit\",
+      \"installedAt\": \"TIME\",
+      \"ref\": \"$commit\",
+      \"skillFolderHash\": \"$(stored tdd skillFolderHash)\",
+      \"skillPath\": \"skills/tdd/SKILL.md\",
+      \"source\": \"mattpocock/skills\",
+      \"sourceType\": \"github\",
+      \"sourceUrl\": \"https://github.com/mattpocock/skills.git\",
+      \"updatedAt\": \"TIME\"
+    }
+  },
+  \"version\": 3
+}" ]
+  [ -z "$(ls -A "$TMPDIR")" ]
+  [ "$(calls skills.resolveSource)" = "skills.resolveSource mattpocock/skills {\"ref\":\"$commit\"}" ]
+}
+
+@test "a fake SkillSpector writes the report scripted for a skill, or a clean one, and exits like the real one: 1 above a score of 50, 2 when it can't scan" {
+  fake skillspector "$(skillspector_script 2.13.8)"
+  mkdir -p skills/tdd skills/wizard skills/zoom-out skills/grill-me
+  # read_report FILE: print the report's verdict fields, one line.
+  read_report() {
+    "$REAL_NODE" -e '
+      const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+      const a = r.analysis_completeness, k = r.risk_assessment;
+      console.log(a.is_complete, a.status, k.score, k.severity, k.recommendation, k.max_issue_severity,
+        r.issues.map((i) => `${i.id}@${i.location.file}:${i.location.start_line}=${i.finding}`).join(","));' "$1"
+  }
+
+  run -0 skillspector --version
+  [ "$output" = "SkillSpector v2.13.8" ]
+
+  run -0 skillspector scan skills/grill-me --no-llm --format json --output clean.json
+  [ "$output" = "Report saved to: clean.json" ]
+  [ "$(read_report clean.json)" = "true complete 0 LOW SAFE NONE " ]
+
+  skillspector_reports tdd 62 complete 'SC2 HIGH scripts/run.sh:3 git reset --hard' 'DE1 LOW SKILL.md:9 settings'
+  run -1 skillspector scan skills/tdd --no-llm --format json --output tdd.json
+  [ "$(read_report tdd.json)" = "true complete 62 HIGH DO_NOT_INSTALL HIGH SC2@scripts/run.sh:3=git reset --hard,DE1@SKILL.md:9=settings" ]
+
+  # SkillSpector never recommends an incomplete scan as SAFE.
+  skillspector_reports wizard 5 partial 'DE1 LOW SKILL.md:2 .env'
+  run -0 skillspector scan skills/wizard --no-llm --format json --output wizard.json
+  [ "$(read_report wizard.json)" = "false partial 5 LOW CAUTION LOW DE1@SKILL.md:2=.env" ]
+
+  skillspector_fails zoom-out "Skill has 5001 files, more than the limit of 5000"
+  run -2 skillspector scan skills/zoom-out --no-llm --format json --output zoom-out.json
+  [ "$output" = "Error: Skill has 5001 files, more than the limit of 5000" ]
+  [ ! -e zoom-out.json ]
+}

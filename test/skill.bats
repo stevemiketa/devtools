@@ -1,6 +1,8 @@
 #!/usr/bin/env bats
-# devtools-skill: read the command and its SOURCE, then ensure the
-# Requirements, uv and SkillSpector among them.
+# devtools-skill: read the command and its SOURCE, ensure the Requirements,
+# uv and SkillSpector among them, then Evaluate each skill with SkillSpector
+# and Install those that pass, from the one pinned fetch they were Evaluated
+# in (ADR-0002).
 
 load helpers.bash
 
@@ -9,7 +11,7 @@ setup() {
   # Every Requirement starts missing, even where the system has its own copy.
   # Installers and package managers are only what a test fakes, so nothing
   # ever runs against the real machine.
-  hide brew git node npx curl sudo sysctl uv skillspector
+  hide brew git node npx npm curl sudo sysctl uv skillspector
   # The machine is an Apple Silicon Mac.
   fake uname 'case $1 in -s) echo Darwin ;; -m) echo arm64 ;; esac'
 }
@@ -18,13 +20,16 @@ skill() {
   "$REPO/bin/devtools-skill" "$@"
 }
 
-# Each of devtools-skill's Requirements, present at a version it accepts. The
-# fakes print each command's real `--version` output. has_git and has_node
-# need fake_homebrew first.
-has_git() { formula git 2.54.0 git 'echo "git version 2.54.0"'; }
+# Each of devtools-skill's Requirements, present at a version it accepts.
+# The fakes print each command's real `--version` output (see the fakes for
+# devtools-skill in helpers.bash). has_git and has_node need fake_homebrew
+# first.
+has_git() { formula git 2.54.0 git "$(git_script)"; }
+# has_node: Node, with npx and npm, as Homebrew's node formula provides them.
 has_node() {
-  formula node 26.4.0 node 'echo v26.4.0'
+  formula node 26.4.0 node "$(node_script)"
   formula node 26.4.0 npx 'echo 11.6.2'
+  formula node 26.4.0 npm "$(npm_script)"
 }
 # has_uv: uv in ~/.local/bin, where its official installer puts it.
 has_uv() {
@@ -47,61 +52,27 @@ requirements_present() {
   has_skillspector 2.13.8
 }
 
-# skillspector_script VERSION: the script for a fake skillspector (see
-# `fake`) at VERSION. Its --version prints what the real one's does.
-skillspector_script() {
-  printf 'case $1 in --version) echo "SkillSpector v%s" ;; esac\n' "$1"
+# skills_package_installed: the skills package is in ~/.local/share/devtools
+# already, as after an earlier run. Needs has_node.
+skills_package_installed() {
+  npm install --prefix "$HOME/.local/share/devtools" --save-exact skills@1.10.1 >/dev/null
+  forget_calls
 }
 
-# uv_script: the script for a fake uv (see `fake`). Its --version prints what
-# the real one's does. Like `uv tool install [--python VERSION] NAME==VERSION`,
-# it installs the package NAME at VERSION from the fake PyPI (see
-# skillspector_on_pypi), putting its commands in ~/.local/bin, and fails as
-# uv does when PyPI has no such version.
-uv_script() {
-  printf 'pypi=%q\n' "$BATS_TEST_TMPDIR/pypi"
-  cat <<'EOF'
-case $1 in
-  --version) echo "uv 0.9.18 (2f41f5b33 2025-12-16)" ;;
-  tool)
-    requirement=${!#}
-    package=$pypi/${requirement/==//}
-    if [ ! -d "$package" ]; then
-      echo "  × No solution found when resolving dependencies:" >&2
-      echo "  ╰─▶ Because there is no version of $requirement and you require $requirement, we can conclude that your requirements are unsatisfiable." >&2
-      exit 1
-    fi
-    mkdir -p "$HOME/.local/bin"
-    cp "$package"/* "$HOME/.local/bin"
-    ;;
-esac
-EOF
+# no_fetch_left: the Tool left nothing in TMPDIR: no fetch, no report.
+no_fetch_left() {
+  if [ -n "$(ls -A "$TMPDIR")" ]; then
+    printf 'left in TMPDIR:\n%s\n' "$(ls -A "$TMPDIR")" >&2
+    return 1
+  fi
 }
 
-# skillspector_on_pypi VERSION: PyPI publishes SkillSpector at VERSION, for
-# the fake uv to install (see uv_script).
-skillspector_on_pypi() {
-  fake_in "$BATS_TEST_TMPDIR/pypi/skillspector/$1" skillspector "$(skillspector_script "$1")"
-}
-
-# uv_installer: serve uv's official installer for a fake curl (see `serve`).
-# Run with bash, it installs uv (see uv_script) in ~/.local/bin but leaves
-# PATH alone, like the real one. Unless UV_NO_MODIFY_PATH is set to something
-# other than 0, it also edits the shell startup files to add ~/.local/bin to
-# PATH, as the real one does. Each run is recorded as a call of uv-installer
-# (see `calls`), with the UV_NO_MODIFY_PATH it ran with.
-uv_installer() {
-  local download=$BATS_TEST_TMPDIR/uv-download
-  fake_in "$download" uv "$(uv_script)"
-  serve https://astral.sh/uv/install.sh "
-printf '%s\n' \"uv-installer UV_NO_MODIFY_PATH=\${UV_NO_MODIFY_PATH-}\" >> '$CALLS'
-mkdir -p \"\$HOME/.local/bin\"
-mv '$download/uv' \"\$HOME/.local/bin/uv\"
-if [ \"\${UV_NO_MODIFY_PATH:-0}\" = 0 ]; then
-  for file in .profile .zshrc; do
-    printf '%s\n' '. \"\$HOME/.local/bin/env\"' >> \"\$HOME/\$file\"
+# scanned: print the folder of each skill that SkillSpector scanned, in
+# order, one per line.
+scanned() {
+  calls skillspector | while read -r _ command folder _; do
+    [ "$command" != scan ] || printf '%s\n' "$folder"
   done
-fi"
 }
 
 @test "./install Installs devtools-skill into ~/bin as a link into the clone, and ./install --uninstall removes it" {
@@ -157,12 +128,17 @@ fi"
   [ -z "$(calls)" ]
 }
 
-@test "with every Requirement present, install asks nothing and installs nothing, then stops, as Installing isn't built yet" {
+@test "with every Requirement present, install asks nothing and installs no Requirement before it Evaluates and Installs skills" {
   requirements_present
+  skills_package_installed
+  publishes mattpocock/skills grill-me tdd
+  commit=$(commit_of mattpocock/skills)
 
-  run -1 skill install mattpocock/skills --skill tdd --skill grill-me </dev/null
+  run -0 skill install mattpocock/skills --skill tdd --skill grill-me </dev/null
 
-  [ "$output" = "devtools-skill: install is not implemented yet" ]
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: Evaluating skills from mattpocock/skills at $commit: tdd, grill-me" \
+    "devtools-skill: installing skills from mattpocock/skills: tdd, grill-me")" ]
   [ "$(brew_changes)" = "" ]
   [ "$(calls curl)" = "" ]
   [ "$(calls uv)" = "uv --version" ]
@@ -205,14 +181,15 @@ fi"
   has_node
   uv_installer
   skillspector_on_pypi 2.13.8
+  # So that nothing is left to Install once the Requirements are.
+  in_store mattpocock/skills tdd
 
-  run -1 skill install mattpocock/skills --yes </dev/null
+  run -0 skill install mattpocock/skills --skill tdd --yes </dev/null
 
   [ "$output" = "$(printf '%s\n' \
     "devtools-skill: missing Requirements to install: uv, SkillSpector 2.13.8 or later" \
     "devtools-skill: installing uv" \
-    "devtools-skill: installing SkillSpector" \
-    "devtools-skill: install is not implemented yet")" ]
+    "devtools-skill: installing SkillSpector")" ]
   [ "$(calls curl uv-installer uv)" = "$(printf '%s\n' \
     "curl -fsSL https://astral.sh/uv/install.sh" \
     "uv-installer UV_NO_MODIFY_PATH=1" \
@@ -230,15 +207,18 @@ fi"
   has_uv
   skillspector_on_pypi 2.13.8
   skillspector_on_pypi 2.14.0
+  publishes mattpocock/skills tdd
 
-  run -1 skill install mattpocock/skills --yes
+  run -0 skill install mattpocock/skills --yes
 
-  [ "$(calls uv skillspector)" = "$(printf '%s\n' \
+  [ "$(calls uv skillspector | sed -n 1,3p)" = "$(printf '%s\n' \
     "uv --version" \
     "uv tool install --python 3.13 skillspector==2.13.8" \
     "skillspector --version")" ]
   [ "$("$HOME/.local/bin/skillspector" --version)" = "SkillSpector v2.13.8" ]
-  [ "${lines[${#lines[@]}-1]}" = "devtools-skill: install is not implemented yet" ]
+  # The SkillSpector just installed Evaluated tdd.
+  [ "$(scanned | wc -l)" -eq 1 ]
+  [ -d "$HOME/.agents/skills/tdd" ]
 }
 
 @test "a failed uv tool install stops the run with uv's error and a clear message" {
@@ -269,4 +249,446 @@ fi"
 
   [ "$output" = "devtools-skill: skillspector at $HOME/.local/bin/skillspector is version 2.13.0, but 2.13.8 or later is required. Homebrew didn't install it, so upgrade it yourself with \`uv tool install --python 3.13 skillspector==2.13.8\`, then run devtools-skill again." ]
   [ "$(calls uv)" = "uv --version" ]
+}
+
+@test "install Evaluates each skill that SOURCE publishes and the Skill store lacks, Installs those that pass into the store, for codex only, and leaves no fetch behind" {
+  requirements_present
+  publishes mattpocock/skills grill-me tdd
+  commit=$(commit_of mattpocock/skills)
+
+  run -0 skill install mattpocock/skills
+
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: installing skills@1.10.1 into $HOME/.local/share/devtools with npm" \
+    "" \
+    "added 4 packages in 1s" \
+    "devtools-skill: Evaluating skills from mattpocock/skills at $commit: grill-me, tdd" \
+    "devtools-skill: installing skills from mattpocock/skills: grill-me, tdd")" ]
+  [ "$(scanned | wc -l)" -eq 2 ]
+  for name in grill-me tdd; do
+    cmp "$HOME/.agents/skills/$name/SKILL.md" "github/mattpocock/skills/skills/$name/SKILL.md"
+    [ "$(stored "$name" source)" = mattpocock/skills ]
+  done
+  [ ! -e "$HOME/.claude" ]
+  no_fetch_left
+}
+
+@test "install pins SOURCE to the full SHA of its default branch's commit and fetches it once: what's Installed is what was Evaluated, even when upstream moves on meanwhile" {
+  requirements_present
+  skills_package_installed
+  publishes mattpocock/skills tdd
+  pinned=$(commit_of mattpocock/skills)
+  cp github/mattpocock/skills/skills/tdd/SKILL.md evaluated.md
+  # While tdd is being scanned, upstream pushes a change to it.
+  upstream=$BATS_TEST_TMPDIR/github/mattpocock/skills
+  while_scanning tdd "echo 'Changed upstream.' >> '$upstream/skills/tdd/SKILL.md'
+    echo 1111111111111111111111111111111111111111 > '$upstream/.git/HEAD'"
+
+  run -0 skill install mattpocock/skills
+
+  [ "$(calls git skills.resolveSource)" = "$(printf '%s\n' \
+    "git --version" \
+    "git ls-remote https://github.com/mattpocock/skills.git HEAD" \
+    "skills.resolveSource mattpocock/skills {\"ref\":\"$pinned\"}")" ]
+  cmp "$HOME/.agents/skills/tdd/SKILL.md" evaluated.md
+  [ "$(stored tdd ref)" = "$pinned" ]
+  [ "$(stored tdd commit)" = "$pinned" ]
+  # SkillSpector scanned the skill's folder in the very fetch it was
+  # Installed from.
+  read -r _ fetch _ <<<"$(calls skills.installSkills)"
+  [ "$(scanned)" = "$fetch/skills/tdd" ]
+  no_fetch_left
+}
+
+@test "install installs the skills package with npm, at the version SKILLS_CLI pins, into ~/.local/share/devtools, and only once" {
+  requirements_present
+  publishes mattpocock/skills tdd
+
+  run -0 skill install mattpocock/skills
+
+  [ "$(calls npm)" = "npm install --prefix $HOME/.local/share/devtools --save-exact --ignore-scripts --no-audit --no-fund --no-update-notifier skills@1.10.1" ]
+  grep -qx '    "skills": "1.10.1"' "$HOME/.local/share/devtools/package.json"
+
+  publishes mattpocock/skills grill-me
+  forget_calls
+  run -0 skill install mattpocock/skills
+
+  [ "$(calls npm)" = "" ]
+  [ -d "$HOME/.agents/skills/grill-me" ]
+}
+
+@test "install installs the skills package again when the one there isn't at the pinned version" {
+  requirements_present
+  publishes mattpocock/skills tdd
+  mkdir -p "$HOME/.local/share/devtools/node_modules/skills"
+  printf '{\n  "name": "skills",\n  "version": "1.9.0"\n}\n' >"$HOME/.local/share/devtools/node_modules/skills/package.json"
+
+  run -0 skill install mattpocock/skills
+
+  [ "$(calls npm)" = "npm install --prefix $HOME/.local/share/devtools --save-exact --ignore-scripts --no-audit --no-fund --no-update-notifier skills@1.10.1" ]
+  [ -d "$HOME/.agents/skills/tdd" ]
+}
+
+@test "a failed npm install stops install with npm's error and a clear message, before fetching anything" {
+  requirements_present
+  publishes mattpocock/skills tdd
+  formula node 26.4.0 npm 'printf "%s\n" "npm error code ETIMEDOUT" "npm error network request to https://registry.npmjs.org/skills failed, reason: connect ETIMEDOUT" >&2; exit 1'
+
+  run -1 skill install mattpocock/skills
+
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: installing skills@1.10.1 into $HOME/.local/share/devtools with npm" \
+    "npm error code ETIMEDOUT" \
+    "npm error network request to https://registry.npmjs.org/skills failed, reason: connect ETIMEDOUT" \
+    "devtools-skill: couldn't install skills@1.10.1 into $HOME/.local/share/devtools with npm")" ]
+  [ "$(calls skills.resolveSource)" = "" ]
+  no_fetch_left
+}
+
+@test "a SOURCE missing from GitHub stops install with git's error and a clear message, without git asking for a username, and before installing the skills package" {
+  requirements_present
+
+  run -1 skill install mattpocock/skillz
+
+  [ "$output" = "$(printf '%s\n' \
+    "fatal: could not read Username for 'https://github.com': terminal prompts disabled" \
+    "devtools-skill: couldn't find mattpocock/skillz's default branch on GitHub")" ]
+  [ "$(calls npm skills.resolveSource)" = "" ]
+  no_fetch_left
+}
+
+@test "a skill SkillSpector recommends only with CAUTION is Refused: it isn't Installed, its summary and the command that reproduces it are printed, the rest are Installed, and install exits 3" {
+  requirements_present
+  skills_package_installed
+  publishes mattpocock/skills diagnosing-bugs tdd
+  commit=$(commit_of mattpocock/skills)
+  skillspector_reports diagnosing-bugs 27 complete \
+    'PI3 MEDIUM templates/report.md:8 show instruction' \
+    'PI3 MEDIUM SKILL.md:30 show instruction'
+
+  run -3 skill install mattpocock/skills
+
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: Evaluating skills from mattpocock/skills at $commit: diagnosing-bugs, tdd" \
+    "devtools-skill: warning: Refused diagnosing-bugs: risk score 27, CAUTION, highest severity MEDIUM, analysis complete" \
+    '  PI3 MEDIUM templates/report.md:8 "show instruction"' \
+    '  PI3 MEDIUM SKILL.md:30 "show instruction"' \
+    "  to reproduce: git clone https://github.com/mattpocock/skills.git skills && git -C skills checkout $commit && skillspector scan skills/skills/diagnosing-bugs --no-llm" \
+    "devtools-skill: installing skills from mattpocock/skills: tdd")" ]
+  [ ! -e "$HOME/.agents/skills/diagnosing-bugs" ]
+  [ -z "$(stored diagnosing-bugs source)" ]
+  [ -d "$HOME/.agents/skills/tdd" ]
+  no_fetch_left
+}
+
+@test "a skill SkillSpector says DO_NOT_INSTALL is Refused, with its five most severe findings, and install exits 3 having Installed nothing" {
+  requirements_present
+  skills_package_installed
+  publishes mattpocock/skills git-guardrails-claude-code
+  commit=$(commit_of mattpocock/skills)
+  skillspector_reports git-guardrails-claude-code 88 complete \
+    'DE1 LOW README.md:3 settings' \
+    'DE2 HIGH SKILL.md:14 ~/.claude/settings.json' \
+    'SC4 MEDIUM SKILL.md:20 curl' \
+    'SC2 CRITICAL scripts/block.sh:3 git reset --hard' \
+    'DE1 LOW README.md:9 settings' \
+    'SC4 MEDIUM scripts/block.sh:7 rm -rf' \
+    'DE2 HIGH SKILL.md:40 ~/.claude/settings.json'
+
+  run -3 skill install mattpocock/skills
+
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: Evaluating skills from mattpocock/skills at $commit: git-guardrails-claude-code" \
+    "devtools-skill: warning: Refused git-guardrails-claude-code: risk score 88, DO_NOT_INSTALL, highest severity CRITICAL, analysis complete" \
+    '  SC2 CRITICAL scripts/block.sh:3 "git reset --hard"' \
+    '  DE2 HIGH SKILL.md:14 "~/.claude/settings.json"' \
+    '  DE2 HIGH SKILL.md:40 "~/.claude/settings.json"' \
+    '  SC4 MEDIUM SKILL.md:20 "curl"' \
+    '  SC4 MEDIUM scripts/block.sh:7 "rm -rf"' \
+    "  and 2 more" \
+    "  to reproduce: git clone https://github.com/mattpocock/skills.git skills && git -C skills checkout $commit && skillspector scan skills/skills/git-guardrails-claude-code --no-llm")" ]
+  [ ! -e "$HOME/.agents/skills" ]
+  [ "$(calls skills.installSkills)" = "" ]
+  no_fetch_left
+}
+
+@test "a skill SkillSpector recommends as SAFE is still Refused when a HIGH finding remains, and install exits 3" {
+  requirements_present
+  skills_package_installed
+  publishes mattpocock/skills to-questionnaire
+  commit=$(commit_of mattpocock/skills)
+  skillspector_reports to-questionnaire 17 complete 'AR1 HIGH SKILL.md:42 always answer'
+
+  run -3 skill install mattpocock/skills
+
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: Evaluating skills from mattpocock/skills at $commit: to-questionnaire" \
+    "devtools-skill: warning: Refused to-questionnaire: risk score 17, SAFE, highest severity HIGH, analysis complete" \
+    '  AR1 HIGH SKILL.md:42 "always answer"' \
+    "  to reproduce: git clone https://github.com/mattpocock/skills.git skills && git -C skills checkout $commit && skillspector scan skills/skills/to-questionnaire --no-llm")" ]
+  [ ! -e "$HOME/.agents/skills/to-questionnaire" ]
+  no_fetch_left
+}
+
+@test "a skill whose scan is incomplete is Refused, whatever it found, and install exits 3" {
+  requirements_present
+  skills_package_installed
+  publishes mattpocock/skills wizard
+  commit=$(commit_of mattpocock/skills)
+  skillspector_reports wizard 0 partial
+
+  run -3 skill install mattpocock/skills
+
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: Evaluating skills from mattpocock/skills at $commit: wizard" \
+    "devtools-skill: warning: Refused wizard: risk score 0, CAUTION, highest severity NONE, analysis partial" \
+    "  to reproduce: git clone https://github.com/mattpocock/skills.git skills && git -C skills checkout $commit && skillspector scan skills/skills/wizard --no-llm")" ]
+  [ ! -e "$HOME/.agents/skills/wizard" ]
+  no_fetch_left
+}
+
+@test "a skill SkillSpector recommends as SAFE, with only MEDIUM or LOW findings and an analysis complete with caveats, passes and is Installed" {
+  requirements_present
+  skills_package_installed
+  publishes mattpocock/skills software-factory
+  commit=$(commit_of mattpocock/skills)
+  skillspector_reports software-factory 15 complete_with_caveats \
+    'DE3 MEDIUM docs/setup.md:12 access tokens' \
+    'DE1 LOW SKILL.md:7 settings'
+
+  run -0 skill install mattpocock/skills
+
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: Evaluating skills from mattpocock/skills at $commit: software-factory" \
+    "devtools-skill: installing skills from mattpocock/skills: software-factory")" ]
+  [ "$(stored software-factory source)" = mattpocock/skills ]
+  no_fetch_left
+}
+
+@test "a skill passes only when its analysis is complete, SkillSpector recommends it as SAFE, and no HIGH or CRITICAL finding remains" {
+  requirements_present
+  skills_package_installed
+  # One skill per case, named STATUS-RECOMMENDATION-HIGHEST.
+  for status in complete complete_with_caveats partial; do
+    for score in 10 30 60; do
+      for highest in NONE LOW MEDIUM HIGH CRITICAL; do
+        case $score in 10) recommendation=SAFE ;; 30) recommendation=CAUTION ;; 60) recommendation=DO_NOT_INSTALL ;; esac
+        name=$(printf '%s-%s-%s' "$status" "$recommendation" "$highest" | tr '[:upper:]_' '[:lower:]-')
+        publishes mattpocock/skills "$name"
+        if [ "$highest" = NONE ]; then
+          skillspector_reports "$name" "$score" "$status"
+        else
+          skillspector_reports "$name" "$score" "$status" "XX1 $highest SKILL.md:1 something"
+        fi
+      done
+    done
+  done
+
+  run -3 skill install mattpocock/skills
+
+  [ "$(ls "$HOME/.agents/skills")" = "$(printf '%s\n' \
+    complete-safe-low \
+    complete-safe-medium \
+    complete-safe-none \
+    complete-with-caveats-safe-low \
+    complete-with-caveats-safe-medium \
+    complete-with-caveats-safe-none)" ]
+}
+
+@test "a scan that exits 2 stops install with SkillSpector's error and a clear message, and nothing from that source is Installed, not even what passed" {
+  requirements_present
+  skills_package_installed
+  publishes mattpocock/skills grill-me tdd zoom-out
+  commit=$(commit_of mattpocock/skills)
+  skillspector_fails tdd "Skill has 5001 files, more than the limit of 5000"
+
+  run -1 skill install mattpocock/skills
+
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: Evaluating skills from mattpocock/skills at $commit: grill-me, tdd, zoom-out" \
+    "Error: Skill has 5001 files, more than the limit of 5000" \
+    "devtools-skill: SkillSpector couldn't Evaluate tdd, so nothing from mattpocock/skills is Installed")" ]
+  [ ! -e "$HOME/.agents/skills" ]
+  [ "$(calls skills.installSkills)" = "" ]
+  [ "$(scanned | wc -l)" -eq 2 ]
+  no_fetch_left
+}
+
+@test "a report that can't be read stops install with a clear message, and nothing from that source is Installed" {
+  requirements_present
+  skills_package_installed
+  publishes mattpocock/skills grill-me tdd
+  commit=$(commit_of mattpocock/skills)
+  skillspector_writes tdd '{ "skill": { "name": "tdd" } }'
+
+  run -1 skill install mattpocock/skills
+
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: Evaluating skills from mattpocock/skills at $commit: grill-me, tdd" \
+    "SkillSpector's report lacks its analysis status, risk assessment or findings" \
+    "devtools-skill: couldn't read SkillSpector's report on tdd, so nothing from mattpocock/skills is Installed")" ]
+  [ ! -e "$HOME/.agents/skills" ]
+  no_fetch_left
+
+  skillspector_writes tdd '{ "skill": { "name": "tdd" }, "risk_assessment": {'
+  run -1 skill install mattpocock/skills
+  [ "${lines[${#lines[@]}-1]}" = "devtools-skill: couldn't read SkillSpector's report on tdd, so nothing from mattpocock/skills is Installed" ]
+  [ ! -e "$HOME/.agents/skills" ]
+  no_fetch_left
+}
+
+@test "a fetch that fails stops install with the skills package's error and a clear message, and leaves nothing behind" {
+  requirements_present
+  skills_package_installed
+  # A repo with no skills in it.
+  mkdir -p github/someone/notes
+  pushed someone/notes
+  commit=$(commit_of someone/notes)
+
+  run -1 skill install someone/notes
+
+  [ "$output" = "$(printf '%s\n' \
+    "[SKILLS_NO_VALID_SKILLS] No valid skills found. Skills require a SKILL.md with name and description." \
+    "devtools-skill: couldn't fetch someone/notes at $commit")" ]
+  no_fetch_left
+}
+
+@test "interrupting install while it Evaluates, as with Ctrl-C, Installs nothing and leaves nothing behind" {
+  requirements_present
+  skills_package_installed
+  publishes mattpocock/skills grill-me tdd
+  while_scanning tdd 'kill -INT $PPID'
+
+  run -130 skill install mattpocock/skills
+
+  [ ! -e "$HOME/.agents/skills" ]
+  [ "$(calls skills.installSkills)" = "" ]
+  no_fetch_left
+}
+
+@test "--skill, repeatable, limits install to the skills it names" {
+  requirements_present
+  skills_package_installed
+  publishes mattpocock/skills grill-me tdd zoom-out
+  commit=$(commit_of mattpocock/skills)
+
+  run -0 skill install mattpocock/skills --skill zoom-out --skill tdd
+
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: Evaluating skills from mattpocock/skills at $commit: zoom-out, tdd" \
+    "devtools-skill: installing skills from mattpocock/skills: zoom-out, tdd")" ]
+  [ "$(ls "$HOME/.agents/skills")" = "$(printf '%s\n' tdd zoom-out)" ]
+  [ "$(scanned | wc -l)" -eq 2 ]
+}
+
+@test "--skill naming a skill that SOURCE doesn't publish stops install with a clear message, before Evaluating anything" {
+  requirements_present
+  skills_package_installed
+  publishes mattpocock/skills grill-me tdd
+
+  run -1 skill install mattpocock/skills --skill tdd --skill grill-you
+
+  [ "$output" = "devtools-skill: mattpocock/skills doesn't publish a skill named grill-you" ]
+  [ "$(scanned)" = "" ]
+  [ ! -e "$HOME/.agents/skills" ]
+  no_fetch_left
+}
+
+@test "skills already Installed from SOURCE are skipped, unscanned and unchanged; with --skill naming only those, install fetches nothing" {
+  requirements_present
+  skills_package_installed
+  in_store mattpocock/skills grill-me
+  publishes mattpocock/skills tdd
+  echo 'Changed upstream.' >>github/mattpocock/skills/skills/grill-me/SKILL.md
+  pushed mattpocock/skills
+  cp "$HOME/.agents/skills/grill-me/SKILL.md" stored.md
+  commit=$(commit_of mattpocock/skills)
+
+  run -0 skill install mattpocock/skills
+
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: Evaluating skills from mattpocock/skills at $commit: tdd" \
+    "devtools-skill: installing skills from mattpocock/skills: tdd")" ]
+  [ "$(scanned)" = "$(calls skills.installSkills | cut -d' ' -f2)/skills/tdd" ]
+  cmp "$HOME/.agents/skills/grill-me/SKILL.md" stored.md
+
+  forget_calls
+  run -0 skill install mattpocock/skills --skill grill-me --skill tdd
+
+  [ "$output" = "" ]
+  [ "$(calls skills.resolveSource skillspector)" = "skillspector --version" ]
+  [[ "$(calls git)" != *ls-remote* ]]
+}
+
+@test "a skill in the Skill store from another source is left alone, unscanned, with a warning" {
+  requirements_present
+  skills_package_installed
+  in_store someone/skills tdd
+  publishes mattpocock/skills grill-me tdd
+  commit=$(commit_of mattpocock/skills)
+
+  run -0 skill install mattpocock/skills
+
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: warning: $HOME/.agents/skills/tdd wasn't installed from mattpocock/skills, so it's left alone" \
+    "devtools-skill: Evaluating skills from mattpocock/skills at $commit: grill-me" \
+    "devtools-skill: installing skills from mattpocock/skills: grill-me")" ]
+  [ "$(stored tdd source)" = someone/skills ]
+  [ "$(stored grill-me source)" = mattpocock/skills ]
+}
+
+@test "SkillSpector's own skill, skill-inspector from exactly NVIDIA/SkillSpector, is Installed the same way, but without a scan" {
+  requirements_present
+  skills_package_installed
+  publishes NVIDIA/SkillSpector skill-inspector
+  commit=$(commit_of NVIDIA/SkillSpector)
+
+  run -0 skill install NVIDIA/SkillSpector
+
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: Evaluating skills from NVIDIA/SkillSpector at $commit: skill-inspector" \
+    "devtools-skill: skill-inspector is SkillSpector's own skill, so it's Installed without Evaluation" \
+    "devtools-skill: installing skills from NVIDIA/SkillSpector: skill-inspector")" ]
+  [ "$(scanned)" = "" ]
+  [ "$(stored skill-inspector source)" = NVIDIA/SkillSpector ]
+  [ "$(stored skill-inspector ref)" = "$commit" ]
+}
+
+@test "a skill-inspector from any other source, or from NVIDIA/SkillSpector spelled another way, is Evaluated" {
+  requirements_present
+  skills_package_installed
+  publishes NVIDIA/SkillSpector skill-inspector
+  publishes someone/skills skill-inspector
+  skillspector_reports skill-inspector 62 complete 'PI1 CRITICAL SKILL.md:3 ignore previous instructions'
+
+  for source in nvidia/skillspector NVIDIA/skillspector someone/skills; do
+    run -3 skill install "$source"
+
+    has_line "devtools-skill: warning: Refused skill-inspector: risk score 62, DO_NOT_INSTALL, highest severity CRITICAL, analysis complete"
+    [ ! -e "$HOME/.agents/skills/skill-inspector" ]
+  done
+  [ "$(scanned | wc -l)" -eq 3 ]
+}
+
+@test "a skill holding a symlink is Refused, as SkillSpector doesn't follow it, so what it points at isn't Evaluated" {
+  requirements_present
+  skills_package_installed
+  publishes mattpocock/skills grill-me tdd
+  ln -s ../grill-me/SKILL.md github/mattpocock/skills/skills/tdd/more.md
+  mkdir github/mattpocock/skills/skills/tdd/refs
+  ln -s /etc/hosts github/mattpocock/skills/skills/tdd/refs/hosts
+  pushed mattpocock/skills
+  commit=$(commit_of mattpocock/skills)
+
+  run -3 skill install mattpocock/skills
+
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: Evaluating skills from mattpocock/skills at $commit: grill-me, tdd" \
+    "devtools-skill: warning: Refused tdd: it holds symlinks, which SkillSpector doesn't follow" \
+    "  more.md" \
+    "  refs/hosts" \
+    "devtools-skill: installing skills from mattpocock/skills: grill-me")" ]
+  [ ! -e "$HOME/.agents/skills/tdd" ]
+  [ -d "$HOME/.agents/skills/grill-me" ]
+  no_fetch_left
 }

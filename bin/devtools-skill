@@ -6,6 +6,9 @@
 #
 # SOURCE is a GitHub owner/repo, and --skill, repeatable, chooses skills from
 # it. --yes installs missing Requirements without asking.
+#
+# Exits 0 when everything asked for passed or was already present, 1 on a
+# failure, and 3 when the run finished but at least one skill was Refused.
 set -euo pipefail
 
 # Follow this Tool's ~/bin link back to the clone, then load the shared modules.
@@ -24,6 +27,12 @@ DEVTOOLS_ROOT=$(cd "$(dirname "$self")/.." && pwd -P)
 . "$DEVTOOLS_ROOT/lib/platform.sh"
 # shellcheck source=lib/requirements.sh
 . "$DEVTOOLS_ROOT/lib/requirements.sh"
+# shellcheck source=lib/files.sh
+. "$DEVTOOLS_ROOT/lib/files.sh"
+# shellcheck source=lib/skills.sh
+. "$DEVTOOLS_ROOT/lib/skills.sh"
+# shellcheck source=lib/evaluation.sh
+. "$DEVTOOLS_ROOT/lib/evaluation.sh"
 
 # devtools-skill's Requirements, in the order they are installed. Each is
 # defined in lib/requirements.sh. NAME>=VERSION accepts VERSION or later.
@@ -69,7 +78,9 @@ install_command() {
   ensure_github_repo "$source"
 
   ensure_requirements "$confirm" "${REQUIREMENTS[@]}"
-  evaluate_and_install "$source" ${skills[@]+"${skills[@]}"}
+  install_missing "$source" ${skills[@]+"${skills[@]}"}
+  # The run finished, but not everything asked for was Installed.
+  [ ${#refused_skills[@]} -eq 0 ] || exit 3
 }
 
 # ensure_github_repo SOURCE: stop the Tool, through die, unless SOURCE is a
@@ -87,11 +98,43 @@ ensure_github_repo() {
   die "$1 isn't a GitHub owner/repo, such as mattpocock/skills: only those can be pinned to a commit, so local paths, URLs and @refs aren't supported"
 }
 
-# evaluate_and_install SOURCE [NAME...]: Evaluate the skills NAME... from
-# SOURCE, or every skill it publishes when there's no NAME, and Install those
-# that pass. Not built yet, so it stops the Tool.
-evaluate_and_install() {
-  die "install is not implemented yet"
+# install_missing SOURCE [NAME...]: Evaluate the skills NAME... from the
+# Skill source SOURCE, or every skill it publishes when there's no NAME, and
+# Install those that pass, from one pinned fetch (see lib/evaluation.sh).
+# Skills already Installed from SOURCE are skipped, unscanned, and with
+# NAME... they're not even fetched. A skill of the same name from somewhere
+# else is left alone too: Installing never changes a skill in the store.
+# Sets refused_skills to the Refused skills.
+install_missing() {
+  local source=$1 stored name missing=() wanted=()
+  shift
+  stored=$(skills_in_store "$source")
+  if [ $# -gt 0 ]; then
+    for name in "$@"; do
+      is_line_of "$name" "$stored" || missing+=("$name")
+    done
+    [ ${#missing[@]} -gt 0 ] || return 0
+  fi
+
+  open_fetch "$source"
+  if [ $# -gt 0 ]; then
+    for name in "${missing[@]}"; do
+      fetch_folder "$name" >/dev/null || die "$source doesn't publish a skill named $name"
+    done
+  else
+    for name in ${fetch_names[@]+"${fetch_names[@]}"}; do
+      is_line_of "$name" "$stored" || missing+=("$name")
+    done
+  fi
+  for name in ${missing[@]+"${missing[@]}"}; do
+    if [ -e "$SKILL_STORE/$name" ] || [ -L "$SKILL_STORE/$name" ]; then
+      warn "$SKILL_STORE/$name wasn't installed from $source, so it's left alone"
+      continue
+    fi
+    wanted+=("$name")
+  done
+  [ ${#wanted[@]} -eq 0 ] || evaluate_and_install "${wanted[@]}"
+  close_fetch
 }
 
 main "$@"

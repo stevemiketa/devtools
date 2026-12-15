@@ -1,0 +1,306 @@
+# shellcheck shell=bash
+# Evaluation (see GLOSSARY.md): the security check, with SkillSpector, of a
+# skill at the exact version about to enter the Skill store, and the one
+# pinned fetch it's both Evaluated and Installed from (ADR-0002). Needs
+# lib/messages.sh and lib/skills.sh, and git, Node, npm and SkillSpector on
+# PATH.
+#
+# A Tool works on one Skill source at a time, through one open fetch:
+#
+#   open_fetch SOURCE [COMMIT]    pin the GitHub owner/repo SOURCE to COMMIT,
+#                                 by default its default branch's commit (see
+#                                 default_branch_commit), and fetch it once.
+#                                 Sets fetch_commit, and fetch_names, the
+#                                 skills it publishes.
+#   evaluate_and_install NAME...  Evaluate each skill NAME in the fetch, then
+#                                 Install those that pass from that same
+#                                 fetch. Sets refused_skills, the Refused ones.
+#   close_fetch                   delete the fetch
+#
+# and, for finer steps, such as working on a skill's folder without
+# Installing it:
+#
+#   default_branch_commit SOURCE  print the commit that open_fetch pins to
+#   fetch_folder NAME             print the folder of the skill NAME in the fetch
+#   evaluate NAME                 Evaluate it; sets verdict to passed or Refused
+#   install_from_fetch NAME...    Install those, at most once per fetch
+#
+# Every function stops the Tool, through die, on anything that isn't a
+# verdict: a fetch, scan or Install that failed, or a report it can't read.
+# Then nothing more from that source is Installed.
+#
+# open_fetch sets the Tool's EXIT, HUP, INT and TERM traps, to delete the
+# fetch however the Tool ends: success, Refusal, failure or interruption.
+#
+# Why the fetch is a running process: the skills package Installs only from
+# a fetch made in the same Node process (see lib/evaluation.mjs). So
+# open_fetch starts lib/evaluation.mjs, which fetches, lists the skills and
+# then waits, while bash runs SkillSpector on their folders, for the names to
+# Install. The two talk through two named pipes in a temporary folder that
+# this module owns, along with the fetch and SkillSpector's reports.
+
+# Where the skills package is installed, with npm, at the version that
+# SKILLS_CLI pins (lib/skills.sh).
+SKILLS_PACKAGE=$HOME/.local/share/devtools
+
+# The Node helper, next to this file.
+EVALUATION_HELPER=${BASH_SOURCE[0]%/*}/evaluation.mjs
+
+# How many of a Refused skill's findings are printed, most severe first.
+TOP_FINDINGS=5
+
+# The open fetch: its Skill source, as given, the commit it's pinned to, the
+# folder it's in, and the name and folder (relative to fetch_root) of each
+# skill it publishes. Then the temporary folder holding it all, and the
+# helper's process.
+fetch_source="" fetch_commit="" fetch_root="" fetch_names=() fetch_paths=()
+fetch_work="" fetch_pid="" fetch_scans=0
+# The results: the last skill's verdict, and the skills that
+# evaluate_and_install Refused.
+verdict="" refused_skills=()
+
+# open_fetch SOURCE [COMMIT]: fetch the GitHub owner/repo SOURCE once, at the
+# full commit SHA COMMIT, or else at its default branch's commit, closing any
+# fetch open already. Installs the skills package first, if it isn't yet.
+open_fetch() {
+  local kind name path listed=""
+  close_fetch
+  trap close_fetch EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+
+  fetch_source=$1
+  if [ -n "${2:-}" ]; then
+    fetch_commit=$2
+  else
+    fetch_commit=$(default_branch_commit "$1") || exit
+  fi
+  ensure_skills_package
+  fetch_work=$(mktemp -d "${TMPDIR:-/tmp}/devtools-skill.XXXXXX") ||
+    die "couldn't make a temporary folder for the fetch of $1"
+  # SkillSpector refuses to scan or report through a folder that's a link,
+  # unless the system owns it, so this path has none.
+  fetch_work=$(cd "$fetch_work" && pwd -P) || die "couldn't open the temporary folder $fetch_work"
+  mkdir "$fetch_work/fetch" "$fetch_work/reports" || die "couldn't fill the temporary folder $fetch_work"
+  mkfifo "$fetch_work/requests" "$fetch_work/replies" || die "couldn't make pipes in $fetch_work"
+
+  # The fetch lands in the helper's TMPDIR, inside fetch_work.
+  TMPDIR=$fetch_work/fetch node "$EVALUATION_HELPER" fetch "$SKILLS_PACKAGE" "$1" "$fetch_commit" \
+    <"$fetch_work/requests" >"$fetch_work/replies" &
+  fetch_pid=$!
+  # In the order the helper opens them, or both would wait forever.
+  exec 7>"$fetch_work/requests" 8<"$fetch_work/replies"
+
+  fetch_root="" fetch_names=() fetch_paths=()
+  while IFS=$'\t' read -r kind name path; do
+    case $kind in
+      root) fetch_root=$name ;;
+      skill) fetch_names+=("$name") && fetch_paths+=("$path") ;;
+      listed) listed=1 && break ;;
+    esac
+  done <&8
+  [ -n "$listed" ] || die "couldn't fetch $1 at $fetch_commit"
+}
+
+# default_branch_commit SOURCE: print the full SHA of the commit at the tip
+# of the GitHub owner/repo SOURCE's default branch. git mustn't ask for a
+# username when SOURCE doesn't exist.
+default_branch_commit() {
+  local output commit
+  output=$(GIT_TERMINAL_PROMPT=0 git ls-remote "https://github.com/$1.git" HEAD) ||
+    die "couldn't find $1's default branch on GitHub"
+  commit=${output%%$'\t'*}
+  [[ $commit =~ ^[0-9a-f]{40}$ ]] || die "couldn't read the commit of $1's default branch from git ls-remote"
+  printf '%s\n' "$commit"
+}
+
+# ensure_skills_package: install the skills package with npm into
+# SKILLS_PACKAGE, at the version that SKILLS_CLI pins, unless that version is
+# there already.
+ensure_skills_package() {
+  local manifest=$SKILLS_PACKAGE/node_modules/skills/package.json line
+  local version_line='^  "version": "([^"]*)"'
+  if [ -f "$manifest" ]; then
+    while IFS= read -r line; do
+      [[ $line =~ $version_line ]] || continue
+      [ "${BASH_REMATCH[1]}" != "${SKILLS_CLI#*@}" ] || return 0
+      break
+    done <"$manifest"
+  fi
+  info "installing $SKILLS_CLI into $SKILLS_PACKAGE with npm"
+  # --save-exact, or npm records a range, ^1.10.1, in SKILLS_PACKAGE. The
+  # rest keep npm to the install: no scripts, and no notices.
+  npm install --prefix "$SKILLS_PACKAGE" --save-exact --ignore-scripts --no-audit --no-fund \
+    --no-update-notifier "$SKILLS_CLI" || die "couldn't install $SKILLS_CLI into $SKILLS_PACKAGE with npm"
+}
+
+# close_fetch: delete the open fetch, if any, with SkillSpector's reports,
+# and stop the helper. Safe to run again.
+close_fetch() {
+  exec 7>&- 8<&-
+  if [ -n "$fetch_pid" ]; then
+    kill "$fetch_pid" 2>/dev/null || true
+    wait "$fetch_pid" 2>/dev/null || true
+    fetch_pid=""
+  fi
+  if [ -n "$fetch_work" ]; then
+    rm -rf "$fetch_work"
+    fetch_work=""
+  fi
+}
+
+# fetch_path NAME: print the folder of the skill NAME, relative to the
+# fetch's own folder. Fails when the fetch has no such skill.
+fetch_path() {
+  local i=0
+  while [ "$i" -lt ${#fetch_names[@]} ]; do
+    if [ "${fetch_names[$i]}" = "$1" ]; then
+      printf '%s\n' "${fetch_paths[$i]}"
+      return 0
+    fi
+    i=$((i + 1))
+  done
+  return 1
+}
+
+# fetch_folder NAME: print the folder of the skill NAME in the fetch. Fails
+# when the fetch has no such skill.
+fetch_folder() {
+  local path
+  path=$(fetch_path "$1") || return 1
+  case $path in
+    .) printf '%s\n' "$fetch_root" ;;
+    *) printf '%s\n' "$fetch_root/$path" ;;
+  esac
+}
+
+# evaluate_and_install NAME...: Evaluate each skill NAME in the open fetch,
+# then Install the ones that pass from that same fetch, all at once, and set
+# refused_skills to the others.
+evaluate_and_install() {
+  local name passing=()
+  refused_skills=()
+  info "Evaluating skills from $fetch_source at $fetch_commit: $(list_of "$@")"
+  for name in "$@"; do
+    evaluate "$name"
+    if [ "$verdict" = passed ]; then
+      passing+=("$name")
+    else
+      refused_skills+=("$name")
+    fi
+  done
+  [ ${#passing[@]} -eq 0 ] || install_from_fetch "${passing[@]}"
+}
+
+# evaluate NAME: Evaluate the skill NAME in the open fetch, and set verdict to
+# passed or Refused. A Refused skill's summary goes to stderr: its risk
+# score, SkillSpector's recommendation, its most severe findings and the
+# command that reproduces them. SkillSpector's own skill passes unscanned,
+# and a skill holding a symlink is Refused unscanned.
+#
+# The pass rule (spec #13): the analysis is complete, SkillSpector
+# recommends the skill as SAFE, and no HIGH or CRITICAL finding remains. So a
+# serious finding is never averaged away by the score.
+evaluate() {
+  local name=$1 path folder links link report status summary kind a b c d e
+  local complete="" analysis="" score="" recommendation="" highest="" findings=() i
+  # How SkillSpector scans, both here and in the command that reproduces it:
+  # static analysis only, which is free and repeatable.
+  local options=(--no-llm)
+  verdict=""
+  if [ "$name" = skill-inspector ] && [ "$fetch_source" = NVIDIA/SkillSpector ]; then
+    info "skill-inspector is SkillSpector's own skill, so it's Installed without Evaluation"
+    verdict=passed
+    return 0
+  fi
+  path=$(fetch_path "$name") || die "$fetch_source doesn't publish a skill named $name"
+  folder=$(fetch_folder "$name")
+
+  # SkillSpector doesn't follow symlinks, but Installing copies what they
+  # point at, which then wouldn't have been Evaluated.
+  links=$(cd "$folder" && find . -type l | sort) || die "couldn't look inside the folder of $name"
+  if [ -n "$links" ]; then
+    verdict=Refused
+    warn "Refused $name: it holds symlinks, which SkillSpector doesn't follow"
+    while IFS= read -r link; do
+      printf '  %s\n' "${link#./}" >&2
+    done <<<"$links"
+    return 0
+  fi
+  # Outside the skill's folder, which SkillSpector would scan too.
+  fetch_scans=$((fetch_scans + 1))
+  report=$fetch_work/reports/$fetch_scans.json
+
+  # Exit 1 is a report too: the risk score is above 50.
+  status=0
+  skillspector scan "$folder" "${options[@]}" --format json --output "$report" \
+    >/dev/null 2>"$fetch_work/scan.log" 7>&- 8<&- || status=$?
+  if [ "$status" -gt 1 ]; then
+    cat "$fetch_work/scan.log" >&2
+    die "SkillSpector couldn't Evaluate $name, so nothing from $fetch_source is Installed"
+  fi
+  summary=$(node "$EVALUATION_HELPER" report "$report" 7>&- 8<&-) ||
+    die "couldn't read SkillSpector's report on $name, so nothing from $fetch_source is Installed"
+
+  while IFS=$'\t' read -r kind a b c d e; do
+    case $kind in
+      verdict) complete=$a analysis=$b score=$c recommendation=$d highest=$e ;;
+      finding) findings+=("$a $b $c \"$d\"") ;;
+    esac
+  done <<<"$summary"
+  if [ "$complete" = true ] && [ "$recommendation" = SAFE ] &&
+    [ "$highest" != HIGH ] && [ "$highest" != CRITICAL ]; then
+    verdict=passed
+    return 0
+  fi
+
+  verdict=Refused
+  warn "Refused $name: risk score $score, $recommendation, highest severity $highest, analysis $analysis"
+  i=0
+  while [ "$i" -lt ${#findings[@]} ] && [ "$i" -lt "$TOP_FINDINGS" ]; do
+    printf '  %s\n' "${findings[$i]}" >&2
+    i=$((i + 1))
+  done
+  [ "$i" -eq ${#findings[@]} ] || printf '  and %d more\n' $((${#findings[@]} - i)) >&2
+  printf '  to reproduce: %s\n' "$(reproduce_command "$path" "${options[@]}")" >&2
+}
+
+# reproduce_command PATH OPTION...: print the command that reproduces the
+# scan, with OPTION..., of the skill whose folder in the open fetch is PATH:
+# in a fresh clone of the source, checked out at the fetch's commit.
+reproduce_command() {
+  local clone=${fetch_source#*/} folder command option
+  folder=$clone/$1
+  [ "$1" != . ] || folder=$clone
+  shift
+  printf -v command 'git clone %q %q && git -C %q checkout %s && skillspector scan %q' \
+    "https://github.com/$fetch_source.git" "$clone" "$clone" "$fetch_commit" "$folder"
+  for option in "$@"; do
+    printf -v command '%s %q' "$command" "$option"
+  done
+  printf '%s\n' "$command"
+}
+
+# install_from_fetch NAME...: Install the skills NAME... from the open fetch,
+# into the Skill store, for codex only (ADR-0001). The fetch takes one list
+# of names, so this runs at most once per fetch.
+install_from_fetch() {
+  local status=0
+  info "installing skills from $fetch_source: $(list_of "$@")"
+  # An empty line ends the list: the helper Installs, then exits.
+  printf '%s\n' "$@" "" >&7 || die "couldn't ask for skills from $fetch_source to be Installed"
+  exec 7>&- 8<&-
+  wait "$fetch_pid" || status=$?
+  fetch_pid=""
+  [ "$status" -eq 0 ] || die "installing skills from $fetch_source failed"
+}
+
+# list_of WORD...: print WORD... separated by commas.
+list_of() {
+  local list="" word
+  for word in "$@"; do
+    list="$list${list:+, }$word"
+  done
+  printf '%s\n' "$list"
+}

@@ -19,6 +19,10 @@ bats_require_minimum_version 1.5.0
 # shellcheck disable=SC2034 # used by the test files
 REPO=$(cd "$BATS_TEST_DIRNAME/.." && pwd -P)
 
+# The developer's own Node, found before the sandbox hides it. The fake node
+# (see node_script) runs Node scripts with it, such as lib/evaluation.mjs.
+REAL_NODE=$(command -v node || true)
+
 # Point HOME at an empty temporary folder and PATH at the fakes folder plus
 # the system folders, so nothing installed on the real machine (Homebrew,
 # nvm, ~/bin, ...) is visible. Wherever devtools looks for a Homebrew that
@@ -26,17 +30,19 @@ REPO=$(cd "$BATS_TEST_DIRNAME/.." && pwd -P)
 # Homebrew's own prefixes (DEVTOOLS_HOMEBREW_PREFIXES). The login shell is
 # zsh, whatever the developer's own is; a test sets SHELL to try another.
 # XDG_STATE_HOME would point outside the sandbox, and colour settings change
-# what the skills CLI prints, so they're unset. Runs each test from a
-# temporary folder.
+# what the skills CLI prints, so they're unset. TMPDIR is an empty sandbox
+# folder, so a test can see what a Tool leaves behind there. Runs each test
+# from a temporary folder.
 setup_sandbox() {
   export HOME="$BATS_TEST_TMPDIR/home"
   export SHELL=/bin/zsh
   unset XDG_STATE_HOME CI FORCE_COLOR NO_COLOR
+  export TMPDIR="$BATS_TEST_TMPDIR/tmp"
   FAKES="$BATS_TEST_TMPDIR/fakes"
   CALLS="$BATS_TEST_TMPDIR/calls"
   BREW_PREFIX="$BATS_TEST_TMPDIR/homebrew"
   export DEVTOOLS_HOMEBREW_PREFIXES="$BREW_PREFIX"
-  mkdir -p "$HOME" "$FAKES"
+  mkdir -p "$HOME" "$FAKES" "$TMPDIR"
   export PATH="$FAKES:/usr/bin:/bin:/usr/sbin:/sbin"
   cd "$BATS_TEST_TMPDIR" || return
 }
@@ -209,14 +215,33 @@ fi'
 
 # publishes SOURCE NAME...: the Skill source SOURCE, a GitHub owner/repo,
 # publishes the skills NAME..., each a folder holding a SKILL.md, in a fake
-# GitHub that the fake skills CLI (see npx_runs_skills) reads.
+# GitHub that the fake skills CLI (see npx_runs_skills), the fake skills
+# package (see npm_script) and the fake git (see git_script) read. Like a
+# push, it moves SOURCE's default branch to a new commit (see commit_of).
 publishes() {
-  local name
+  local repo=$BATS_TEST_TMPDIR/github/$1 name
   for name in "${@:2}"; do
-    mkdir -p "$BATS_TEST_TMPDIR/github/$1/skills/$name"
+    mkdir -p "$repo/skills/$name"
     printf -- '---\nname: %s\ndescription: The %s skill.\n---\n' "$name" "$name" \
-      >"$BATS_TEST_TMPDIR/github/$1/skills/$name/SKILL.md"
+      >"$repo/skills/$name/SKILL.md"
   done
+  pushed "$1"
+}
+
+# pushed SOURCE: SOURCE's default branch moves to a new commit, as after a
+# push of whatever a test changed in the fake GitHub's copy of it.
+pushed() {
+  local repo=$BATS_TEST_TMPDIR/github/$1 pushes=1
+  mkdir -p "$repo/.git"
+  [ ! -f "$repo/.git/pushes" ] || pushes=$(($(cat "$repo/.git/pushes") + 1))
+  echo "$pushes" >"$repo/.git/pushes"
+  printf 'push %s of %s' "$pushes" "$1" | command -p git hash-object --stdin >"$repo/.git/HEAD"
+}
+
+# commit_of SOURCE: print the full SHA of the commit at the tip of SOURCE's
+# default branch in the fake GitHub.
+commit_of() {
+  cat "$BATS_TEST_TMPDIR/github/$1/.git/HEAD"
 }
 
 # in_store SOURCE NAME...: SOURCE publishes the skills NAME..., and the Skill
@@ -361,6 +386,385 @@ EOF
     chmod +x "$cli"
   fi
   printf '%s\n' "$cli"
+}
+
+# Fakes for devtools-skill ------------------------------------------------------
+#
+# devtools-skill pins a Skill source with git, fetches and Installs it with
+# the skills package's JS API (installed with npm, run by Node through
+# lib/evaluation.mjs), and Evaluates each skill with SkillSpector (installed
+# with uv). Each is faked at the process boundary by a script below, for
+# `fake`, `fake_in`, `formula` or `bottle`:
+#
+#   formula git 2.54.0 git "$(git_script)"
+#   formula node 26.4.0 node "$(node_script)"
+#   formula node 26.4.0 npm "$(npm_script)"
+#   fake_in "$HOME/.local/bin" uv "$(uv_script)"
+#   fake_in "$HOME/.local/bin" skillspector "$(skillspector_script 2.13.8)"
+#
+# The real lib/evaluation.mjs runs, under the real Node, against a fake
+# skills package (test/fakes/skills) that fetches from the fake GitHub (see
+# `publishes`). SkillSpector's reports are scripted per skill (see
+# skillspector_reports, skillspector_fails and while_scanning), and a skill
+# with none scripted gets a clean one.
+
+# git_script: the script for a fake git 2.54.0. `git ls-remote URL HEAD`
+# answers from the fake GitHub, as the real one answers from GitHub on a
+# machine with no git credentials: a missing repo makes it prompt for a
+# username, unless GIT_TERMINAL_PROMPT=0. Everything else runs the system's
+# real git (`command -p`, as git_repo does), so that a Tool can work on a
+# Target repo.
+git_script() {
+  printf 'sandbox=%q\n' "$BATS_TEST_TMPDIR"
+  cat <<'EOF'
+case $1 in
+  --version) echo "git version 2.54.0" ;;
+  ls-remote)
+    if [ $# -ne 3 ] || [ "$3" != HEAD ]; then
+      echo "fake git: only ls-remote URL HEAD is faked" >&2
+      exit 1
+    fi
+    url=$2 repo=""
+    # GitHub matches owner/repo without regard to case.
+    want=$(printf '%s' "${url#https://github.com/}" | tr '[:upper:]' '[:lower:]')
+    want=${want%.git}
+    for dir in "$sandbox/github"/*/*; do
+      have=$(printf '%s' "${dir#"$sandbox/github/"}" | tr '[:upper:]' '[:lower:]')
+      [ "$have" != "$want" ] || repo=$dir
+    done
+    if [ -e "$sandbox/offline" ]; then
+      echo "fatal: unable to access '$url/': Could not resolve host: github.com" >&2
+      exit 128
+    elif [ -z "$repo" ] && [ "${GIT_TERMINAL_PROMPT:-}" = 0 ]; then
+      echo "fatal: could not read Username for 'https://github.com': terminal prompts disabled" >&2
+      exit 128
+    elif [ -z "$repo" ]; then
+      # The real one asks on the terminal, and fails without one.
+      printf "Username for 'https://github.com': " >&2
+      echo "fatal: could not read Username for 'https://github.com': Device not configured" >&2
+      exit 128
+    fi
+    printf '%s\tHEAD\n' "$(cat "$repo/.git/HEAD")"
+    ;;
+  *) command -p git "$@" ;;
+esac
+EOF
+}
+
+# node_script: the script for a fake node 26.4.0, which runs everything but
+# --version with the developer's real Node (see REAL_NODE).
+node_script() {
+  printf 'node=%q\n' "$REAL_NODE"
+  cat <<'EOF'
+case $1 in
+  --version) echo v26.4.0 ;;
+  *)
+    if [ -z "$node" ]; then
+      echo "fake node: the tests run Node scripts with the real Node, and none is on PATH" >&2
+      exit 1
+    fi
+    exec "$node" "$@"
+    ;;
+esac
+EOF
+}
+
+# npm_script: the script for a fake npm. Like `npm install --prefix DIR
+# [--save-exact] [--ignore-scripts] [--no-audit] [--no-fund]
+# [--no-update-notifier] skills@1.10.1`, it installs the skills package into
+# DIR/node_modules/skills, but the fake one (test/fakes/skills), and adds it
+# to DIR/package.json: exactly, with --save-exact, or else as ^1.10.1. It
+# fails as npm does for any other version, or while offline.
+npm_script() {
+  printf 'package=%q\nsandbox=%q\ncalls=%q\n' "$REPO/test/fakes/skills" "$BATS_TEST_TMPDIR" "$CALLS"
+  cat <<'EOF'
+if [ "${1:-}" != install ]; then
+  echo "fake npm: only npm install is faked" >&2
+  exit 1
+fi
+shift
+prefix=$PWD range=^ spec=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --prefix) prefix=$2 && shift ;;
+    --save-exact) range="" ;;
+    --ignore-scripts | --no-audit | --no-fund | --no-update-notifier) ;;
+    -*) echo "fake npm: unexpected option $1" >&2 && exit 1 ;;
+    *) spec=$1 ;;
+  esac
+  shift
+done
+if [ -e "$sandbox/offline" ]; then
+  printf '%s\n' "npm error code ENOTFOUND" "npm error syscall getaddrinfo" "npm error errno ENOTFOUND" \
+    "npm error network request to https://registry.npmjs.org/skills failed, reason: getaddrinfo ENOTFOUND registry.npmjs.org" >&2
+  exit 1
+elif [ "$spec" != skills@1.10.1 ]; then
+  printf '%s\n' "npm error code ETARGET" "npm error notarget No matching version found for $spec." >&2
+  exit 1
+fi
+mkdir -p "$prefix/node_modules"
+rm -rf "$prefix/node_modules/skills"
+cp -R "$package" "$prefix/node_modules/skills"
+printf '{ "sandbox": "%s", "calls": "%s" }\n' "$sandbox" "$calls" >"$prefix/node_modules/skills/dist/sandbox.json"
+printf '{\n  "dependencies": {\n    "skills": "%s1.10.1"\n  }\n}\n' "$range" >"$prefix/package.json"
+printf '\nadded 4 packages in 1s\n'
+EOF
+}
+
+# uv_script: the script for a fake uv. Its --version prints what the real
+# one's does. Like `uv tool install [--python VERSION] NAME==VERSION`, it
+# installs the package NAME at VERSION from the fake PyPI (see
+# skillspector_on_pypi), putting its commands in ~/.local/bin, and fails as
+# uv does when PyPI has no such version.
+uv_script() {
+  printf 'pypi=%q\n' "$BATS_TEST_TMPDIR/pypi"
+  cat <<'EOF'
+case $1 in
+  --version) echo "uv 0.9.18 (2f41f5b33 2025-12-16)" ;;
+  tool)
+    requirement=${!#}
+    package=$pypi/${requirement/==//}
+    if [ ! -d "$package" ]; then
+      echo "  × No solution found when resolving dependencies:" >&2
+      echo "  ╰─▶ Because there is no version of $requirement and you require $requirement, we can conclude that your requirements are unsatisfiable." >&2
+      exit 1
+    fi
+    mkdir -p "$HOME/.local/bin"
+    cp "$package"/* "$HOME/.local/bin"
+    ;;
+esac
+EOF
+}
+
+# uv_installer: serve uv's official installer for a fake curl (see `serve`).
+# Run with bash, it installs uv (see uv_script) in ~/.local/bin but leaves
+# PATH alone, like the real one. Unless UV_NO_MODIFY_PATH is set to something
+# other than 0, it also edits the shell startup files to add ~/.local/bin to
+# PATH, as the real one does. Each run is recorded as a call of uv-installer
+# (see `calls`), with the UV_NO_MODIFY_PATH it ran with.
+uv_installer() {
+  local download=$BATS_TEST_TMPDIR/uv-download
+  fake_in "$download" uv "$(uv_script)"
+  serve https://astral.sh/uv/install.sh "
+printf '%s\n' \"uv-installer UV_NO_MODIFY_PATH=\${UV_NO_MODIFY_PATH-}\" >> '$CALLS'
+mkdir -p \"\$HOME/.local/bin\"
+mv '$download/uv' \"\$HOME/.local/bin/uv\"
+if [ \"\${UV_NO_MODIFY_PATH:-0}\" = 0 ]; then
+  for file in .profile .zshrc; do
+    printf '%s\n' '. \"\$HOME/.local/bin/env\"' >> \"\$HOME/\$file\"
+  done
+fi"
+}
+
+# skillspector_on_pypi VERSION: PyPI publishes SkillSpector at VERSION, for
+# the fake uv to install (see uv_script).
+skillspector_on_pypi() {
+  fake_in "$BATS_TEST_TMPDIR/pypi/skillspector/$1" skillspector "$(skillspector_script "$1")"
+}
+
+# skillspector_script VERSION: the script for a fake SkillSpector at
+# VERSION. Its --version prints what the real one's does. Like
+# `skillspector scan FOLDER --no-llm --format json --output FILE`, it writes
+# its JSON report on the skill in FOLDER to FILE, prints where, and exits 1
+# when the risk score is above 50, 2 when the scan failed, and 0 otherwise.
+# The report is the one scripted for the skill (see skillspector_reports),
+# or else a clean one. It fails as the real one does when FOLDER or FILE's
+# folder is missing.
+skillspector_script() {
+  printf 'version=%q\nscripted=%q\n' "$1" "$BATS_TEST_TMPDIR/skillspector"
+  printf 'clean=%q\n' "$(skillspector_report 0 complete)"
+  cat <<'EOF'
+case $1 in
+  --version) echo "SkillSpector v$version" && exit ;;
+  scan) shift ;;
+  *) echo "fake skillspector: only --version and scan are faked" >&2 && exit 1 ;;
+esac
+folder="" output="" format=terminal llm=1
+while [ $# -gt 0 ]; do
+  case $1 in
+    --no-llm) llm="" ;;
+    --format | -f) format=$2 && shift ;;
+    --output | -o) output=$2 && shift ;;
+    -*) echo "fake skillspector: unexpected option $1" >&2 && exit 1 ;;
+    *) folder=$1 ;;
+  esac
+  shift
+done
+if [ -n "$llm" ] || [ "$format" != json ] || [ -z "$output" ]; then
+  echo "fake skillspector: only scan FOLDER --no-llm --format json --output FILE is faked" >&2
+  exit 1
+elif [ ! -d "$folder" ]; then
+  echo "Error: Input path does not exist: $folder" >&2
+  exit 2
+fi
+case $output in
+  */*) parent=${output%/*} ;;
+  *) parent=. ;;
+esac
+if [ ! -d "${parent:-/}" ]; then
+  echo "Error: Output directory does not exist: $parent" >&2
+  exit 2
+fi
+skill=${folder%/}
+skill=$scripted/${skill##*/}
+[ ! -f "$skill.during" ] || . "$skill.during"
+if [ -f "$skill.error" ]; then
+  cat "$skill.error" >&2
+  exit 2
+fi
+if [ -f "$skill.json" ]; then
+  cp "$skill.json" "$output"
+else
+  printf '%s\n' "$clean" >"$output"
+fi
+chmod 600 "$output"
+echo "Report saved to: $output"
+[ ! -f "$skill.status" ] || exit "$(cat "$skill.status")"
+EOF
+}
+
+# skillspector_reports NAME SCORE STATUS [FINDING...]: SkillSpector's scan of
+# the skill NAME (its folder's name, which `publishes` makes its name)
+# reports the risk score SCORE, an analysis whose status is STATUS
+# (complete, complete_with_caveats, partial or failed), and the findings
+# FINDING..., each "RULE SEVERITY FILE:LINE MATCHED TEXT":
+#
+#   skillspector_reports to-questionnaire 17 complete 'AR1 HIGH SKILL.md:42 always answer'
+#
+# The rest of the report, and the scan's exit status, follow from these as
+# they do in SkillSpector (see skillspector_report).
+skillspector_reports() {
+  local scripted=$BATS_TEST_TMPDIR/skillspector status=0
+  mkdir -p "$scripted"
+  skillspector_report "${@:2}" >"$scripted/$1.json"
+  if [ "$3" = failed ]; then
+    status=2
+  elif [ "$2" -gt 50 ]; then
+    status=1
+  fi
+  echo "$status" >"$scripted/$1.status"
+}
+
+# skillspector_fails NAME MESSAGE: SkillSpector can't scan the skill NAME: it
+# prints "Error: MESSAGE" and exits 2 without writing a report, as for a
+# limit it hits or a path it won't read.
+skillspector_fails() {
+  mkdir -p "$BATS_TEST_TMPDIR/skillspector"
+  printf 'Error: %s\n' "$2" >"$BATS_TEST_TMPDIR/skillspector/$1.error"
+}
+
+# skillspector_writes NAME CONTENT: SkillSpector's scan of the skill NAME
+# exits 0, but its report is CONTENT, such as one cut short.
+skillspector_writes() {
+  mkdir -p "$BATS_TEST_TMPDIR/skillspector"
+  printf '%s\n' "$2" >"$BATS_TEST_TMPDIR/skillspector/$1.json"
+}
+
+# while_scanning NAME SCRIPT: while SkillSpector scans the skill NAME, SCRIPT
+# (bash) runs, such as an upstream push or the user pressing Ctrl-C. $PPID is
+# the Tool that ran SkillSpector.
+while_scanning() {
+  mkdir -p "$BATS_TEST_TMPDIR/skillspector"
+  printf '%s\n' "$2" >"$BATS_TEST_TMPDIR/skillspector/$1.during"
+}
+
+# skillspector_report SCORE STATUS [FINDING...]: print a report of
+# `skillspector scan --format json` (SkillSpector 2.13.8, nodes/report.py),
+# with the risk score SCORE, an analysis whose status is STATUS and the
+# findings FINDING... (see skillspector_reports). The rest follows from
+# these as in SkillSpector: the score's band is its severity (81 and above
+# CRITICAL, 51 HIGH, 21 MEDIUM, else LOW); a LOW band recommends SAFE, a
+# MEDIUM one CAUTION, and the others DO_NOT_INSTALL; an incomplete analysis
+# never recommends SAFE, but CAUTION instead; and max_issue_severity is the
+# highest finding's severity, or NONE.
+skillspector_report() {
+  local score=$1 status=$2 band recommendation highest=NONE rank=0 complete=false
+  local successful=true finding rule severity where text issues="" separator="" n=0 r
+  shift 2
+  if [ "$score" -ge 81 ]; then
+    band=CRITICAL
+  elif [ "$score" -ge 51 ]; then
+    band=HIGH
+  elif [ "$score" -ge 21 ]; then
+    band=MEDIUM
+  else
+    band=LOW
+  fi
+  case $band in
+    LOW) recommendation=SAFE ;;
+    MEDIUM) recommendation=CAUTION ;;
+    *) recommendation=DO_NOT_INSTALL ;;
+  esac
+  case $status in
+    complete | complete_with_caveats) complete=true ;;
+    failed) successful=false ;;
+  esac
+  [ "$complete" = true ] || [ "$recommendation" != SAFE ] || recommendation=CAUTION
+  for finding in "$@"; do
+    read -r rule severity where text <<<"$finding"
+    case $severity in LOW) r=1 ;; MEDIUM) r=2 ;; HIGH) r=3 ;; CRITICAL) r=4 ;; esac
+    if [ "$r" -gt "$rank" ]; then
+      rank=$r highest=$severity
+    fi
+    n=$((n + 1))
+    text=${text//\\/\\\\}
+    text=${text//\"/\\\"}
+    issues="$issues$separator$(printf '    {
+      "id": "%s",
+      "finding_id": "finding-%s",
+      "category": "Scripted",
+      "pattern": "Scripted pattern",
+      "severity": "%s",
+      "confidence": 0.7,
+      "location": { "file": "%s", "start_line": %s, "end_line": %s },
+      "finding": "%s",
+      "explanation": "A scripted finding.",
+      "remediation": "Review it.",
+      "code_snippet": "%s",
+      "intent": null,
+      "tags": ["Scripted"],
+      "evidence": {},
+      "match_fingerprint": "%064d",
+      "occurrences": [ { "file": "%s", "start_line": %s, "end_line": %s } ],
+      "surface": "instructions"
+    }' "$rule" "$n" "$severity" "${where%:*}" "${where##*:}" "${where##*:}" "$text" "$text" "$n" \
+      "${where%:*}" "${where##*:}" "${where##*:}")"
+    separator=$',\n'
+  done
+  cat <<EOF
+{
+  "skill": { "name": "scanned", "source": "scanned", "scanned_at": "2026-12-14T21:05:11.123456+00:00" },
+  "risk_assessment": { "score": $score, "severity": "$band", "recommendation": "$recommendation", "max_issue_severity": "$highest" },
+  "components": [ { "path": "SKILL.md", "type": "markdown", "lines": 4, "executable": false, "size_bytes": 64 } ],
+  "structured_summaries": [],
+  "issues": [
+$issues
+  ],
+  "suppressed_count": 0,
+  "suppressed": [],
+  "metadata": { "has_executable_scripts": false, "skillspector_version": "2.13.8", "llm_requested": false, "llm_available": false, "meta_analysis_applied": false, "inference_usage": [], "filtering_mode": "heuristic" },
+  "execution_successful": $successful,
+  "analysis_completeness": {
+    "total_components": 1, "scanned_components": 1, "coverage_percent": 100.0,
+    "is_complete": $complete, "status": "$status", "execution_successful": $successful,
+    "fully_inspected_files": 1, "partially_inspected_files": 0, "entirely_uninspected_files": 0,
+    "ledger_exceptions": [], "scope_exclusions": [], "analyzer_statuses": [], "references": [], "limitations": []
+  }
+}
+EOF
+}
+
+# stored NAME FIELD: print the field FIELD of the skill NAME's entry
+# in the skills package's global lock, or nothing when there is none. Reads
+# the lock as JSON, with the real Node.
+stored() {
+  local lock=$HOME/.agents/.skill-lock.json
+  [ -z "${XDG_STATE_HOME:-}" ] || lock=$XDG_STATE_HOME/skills/.skill-lock.json
+  [ -f "$lock" ] || return 0
+  "$REAL_NODE" -e '
+    const [lock, name, field] = process.argv.slice(1);
+    const value = JSON.parse(require("fs").readFileSync(lock, "utf8")).skills[name]?.[field];
+    if (value !== undefined) console.log(value);' "$lock" "$1" "$2"
 }
 
 # calls [NAME...]: print each recorded call of the fakes NAME..., or of every
