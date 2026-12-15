@@ -31,12 +31,14 @@
 #                 die, when req_install can't work on this machine. It runs
 #                 when the Requirement is missing, before asking to install
 #                 anything.
-#   req_upgrade   optionally, the command that upgrades a too-old copy that
-#                 Homebrew didn't install, for the message that stops the Tool
+#   req_upgrade   optionally, the one command that upgrades a too-old copy,
+#                 whoever installed it, such as SkillSpector's, which must
+#                 be an exact version. The Tool never runs it: it stops,
+#                 naming it, and never runs `brew upgrade` for it either.
 #
-# A too-old Requirement is upgraded the same way whatever it is, so no
-# definition says how: with `brew upgrade` when Homebrew installed the copy
-# found, and otherwise not at all (see ensure_requirements).
+# Otherwise a too-old Requirement is upgraded the same way whatever it is:
+# with `brew upgrade` when Homebrew installed the copy found, and otherwise
+# not at all (see ensure_requirements).
 
 requirement_homebrew() {
   req_label=Homebrew
@@ -128,9 +130,11 @@ requirement_git() {
   req_formula=git
 }
 
+# Node, with npm, which installs the skills package (see lib/evaluation.sh).
+# A Node without npm, such as Debian's nodejs package, counts as missing.
 requirement_node() {
   req_label=Node
-  req_commands='node npx'
+  req_commands='node npm'
   req_version='^v([0-9]+(\.[0-9]+)*)'
   req_formula=node
 }
@@ -166,18 +170,24 @@ requirement_uv() {
 }
 
 # install_uv: install uv with its official installer, the same on macOS and
-# Linux, then put uv on this run's PATH. UV_NO_MODIFY_PATH=1 stops the
-# installer from editing shell startup files: config/devtools already puts
-# ~/.local/bin on PATH.
+# Linux, into ~/.local/bin, then put uv on this run's PATH. UV_INSTALL_DIR
+# keeps it there even when XDG_BIN_HOME or XDG_DATA_HOME is set, which the
+# installer would otherwise prefer. UV_NO_MODIFY_PATH=1 stops the installer
+# from editing shell startup files: config/devtools already puts ~/.local/bin
+# on PATH.
 install_uv() {
-  run_installer uv https://astral.sh/uv/install.sh UV_NO_MODIFY_PATH=1
-  # It puts uv in ~/.local/bin.
+  run_installer uv https://astral.sh/uv/install.sh UV_INSTALL_DIR="$HOME/.local/bin" UV_NO_MODIFY_PATH=1
   PATH=$HOME/.local/bin:$PATH
 }
 
 # The one version of SkillSpector that devtools installs. Tools declare it as
 # "skillspector>=$SKILLSPECTOR_VERSION".
 SKILLSPECTOR_VERSION=2.13.8
+
+# The command that installs it, at that version, as a uv tool with a
+# prebuilt Python: what install_skillspector runs, and what the message that
+# stops for a too-old one names.
+SKILLSPECTOR_INSTALL=(uv tool install --python 3.13 "skillspector==$SKILLSPECTOR_VERSION")
 
 # SkillSpector comes from uv, not Homebrew: Homebrew has no prebuilt
 # skillspector for Intel Macs, where it compiles it from source for hours.
@@ -187,15 +197,15 @@ requirement_skillspector() {
   req_version='^SkillSpector v([0-9]+(\.[0-9]+)*)'
   req_install=install_skillspector
   req_needs=uv
-  req_upgrade="uv tool install --python 3.13 skillspector==$SKILLSPECTOR_VERSION"
+  req_upgrade="${SKILLSPECTOR_INSTALL[*]}"
 }
 
-# install_skillspector: install SkillSpector at its one version as a uv tool,
-# with a prebuilt Python, then put skillspector on this run's PATH.
+# install_skillspector: install SkillSpector with SKILLSPECTOR_INSTALL, its
+# command into ~/.local/bin, then put skillspector on this run's PATH.
+# UV_TOOL_BIN_DIR keeps it there even when XDG_BIN_HOME or XDG_DATA_HOME is
+# set, which uv would otherwise prefer.
 install_skillspector() {
-  uv tool install --python 3.13 "skillspector==$SKILLSPECTOR_VERSION" ||
-    die "uv tool install --python 3.13 skillspector==$SKILLSPECTOR_VERSION failed"
-  # uv puts the commands of the tools it installs in ~/.local/bin.
+  UV_TOOL_BIN_DIR=$HOME/.local/bin "${SKILLSPECTOR_INSTALL[@]}" || die "${SKILLSPECTOR_INSTALL[*]} failed"
   PATH=$HOME/.local/bin:$PATH
 }
 
@@ -227,13 +237,14 @@ requirement_bats_core() {
 #
 # Stops the Tool, through die, on an unsupported platform, when the user
 # declines, when a missing Requirement can't be installed on this machine, or
-# when a too-old Requirement wasn't installed by Homebrew.
+# when a too-old Requirement wasn't installed by Homebrew or has its own
+# req_upgrade.
 ensure_requirements() {
   local confirm=$1 requirement planned missing="" too_old="" action formula
-  local declared=" " needed="" first first_missing=""
+  local declared=" " needed="" brought_in brought_in_missing=""
   shift
   ensure_supported_platform
-  planned=() first=()
+  planned=() brought_in=()
   for requirement in "$@"; do
     check_requirement "$requirement"
     declared="$declared$req_name "
@@ -245,7 +256,7 @@ ensure_requirements() {
         missing="$missing${missing:+, }$(describe_requirement)"
         ;;
       too-old)
-        stop_unless_homebrews
+        stop_unless_brew_upgrades
         too_old="$too_old${too_old:+; }$(describe_too_old)"
         ;;
     esac
@@ -260,12 +271,12 @@ ensure_requirements() {
     check_requirement "$requirement"
     [ "$req_state" = missing ] || continue
     [ -z "$req_installable" ] || "$req_installable"
-    first+=("$requirement")
-    first_missing="$first_missing$(describe_requirement), "
+    brought_in+=("$requirement")
+    brought_in_missing="$brought_in_missing$(describe_requirement), "
   done
-  if [ ${#first[@]} -gt 0 ]; then
-    planned=("${first[@]}" "${planned[@]}")
-    missing=$first_missing$missing
+  if [ ${#brought_in[@]} -gt 0 ]; then
+    planned=("${brought_in[@]}" "${planned[@]}")
+    missing=$brought_in_missing$missing
   fi
 
   [ -z "$missing" ] || info "missing Requirements to install: $missing"
@@ -294,7 +305,7 @@ ensure_requirements() {
         fi
         ;;
       too-old)
-        stop_unless_homebrews
+        stop_unless_brew_upgrades
         action=upgrading
         info "$action $req_label"
         formula=$(homebrew_formula "$req_path")
@@ -312,13 +323,16 @@ ensure_requirements() {
   done
 }
 
-# stop_unless_homebrews: stop the Tool, through die, unless Homebrew
-# installed the copy found of the loaded too-old Requirement. Only Homebrew's
-# copies are upgraded; any other is left to the user's own version manager,
-# or to the req_upgrade command, which the message names.
-stop_unless_homebrews() {
+# stop_unless_brew_upgrades: stop the Tool, through die, unless `brew
+# upgrade` upgrades the loaded too-old Requirement: Homebrew installed the
+# copy found, and the definition has no req_upgrade of its own. A copy that
+# isn't Homebrew's is left to the user's own version manager, and one with
+# req_upgrade to that command, which the message names.
+stop_unless_brew_upgrades() {
+  [ -z "$req_upgrade" ] ||
+    die "$(describe_too_old). Upgrade it yourself with \`$req_upgrade\`, then run ${0##*/} again."
   homebrew_formula "$req_path" >/dev/null ||
-    die "$(describe_too_old). Homebrew didn't install it, so upgrade it yourself${req_upgrade:+ with \`$req_upgrade\`}, then run ${0##*/} again."
+    die "$(describe_too_old). Homebrew didn't install it, so upgrade it yourself, then run ${0##*/} again."
 }
 
 # homebrew_formula PATH: print the Homebrew formula that the command at PATH

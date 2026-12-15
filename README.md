@@ -83,9 +83,9 @@ After checking `TARGET`, the Bootstrap runs these steps in order.
 | Requirement | Version | Installed with | Why |
 |---|---|---|---|
 | Homebrew | any | its official installer | installs the other Requirements |
-| git | any | `brew install git` | the Target repo; Homebrew; `devtools-skill` pins Skill sources to a commit |
-| Node, with `npx` | 22.20 or later | `brew install node` | runs the `skills` package; 22.20 is its minimum |
-| uv | any | its official installer, `https://astral.sh/uv/install.sh`, with `UV_NO_MODIFY_PATH=1` | installs SkillSpector |
+| git | any | `brew install git` | the Target repo; Homebrew; `devtools-skill` pins sources to a commit |
+| Node, with `npm` | 22.20 or later | `brew install node` | runs the `skills` package, which `npm` installs; 22.20 is its minimum |
+| uv | any | its official installer, `https://astral.sh/uv/install.sh`, with `UV_INSTALL_DIR=~/.local/bin` and `UV_NO_MODIFY_PATH=1` | installs SkillSpector |
 | SkillSpector | 2.13.8 or later | `uv tool install --python 3.13 skillspector==2.13.8` | `devtools-skill` Evaluates skills with it |
 | gh | any | `brew install gh` | Matt Pocock's skills use it for GitHub issues |
 | Claude Code | any | its official installer, `https://claude.ai/install.sh` | runs the setup skill |
@@ -95,8 +95,8 @@ A Requirement is present when its commands are on `PATH` at the required version
 `devtools-bootstrap` checks every Requirement first. If any are missing, it lists them and asks `continue? [y/N]` once; declining stops it without installing anything. The table holds everything `devtools-skill` needs too, so this one confirmation covers step 2. It then installs them in the table's order, checking each one again just before. One that's present by then is skipped, such as git, which Homebrew's prerequisites bring on Linux and the Command Line Tools bring on macOS. After installing Homebrew, uv, SkillSpector or Claude Code, it adds them to its own `PATH`, so the later steps find them in the same run. gh is installed, but never logged in.
 
 - **Homebrew:** `devtools-bootstrap` runs `sudo -v` first. On Linux it then installs Homebrew's prerequisites with `sudo apt-get` (`apt-get update`, then `build-essential procps curl file git`) or `sudo dnf` (the `development-tools` group, then `procps-ng curl file git`). Last, it runs Homebrew's official installer unattended, which on macOS also installs the Xcode Command Line Tools.
-- **uv:** its official installer puts `uv` in `~/.local/bin`, on macOS and Linux alike. `UV_NO_MODIFY_PATH=1` stops it from editing your shell startup files: `~/.dotfiles/devtools` already puts `~/.local/bin` on `PATH`, so devtools stays the only thing managing it.
-- **SkillSpector:** uv installs it as a tool, with a prebuilt Python 3.13, and puts `skillspector` in `~/.local/bin`. devtools installs exactly 2.13.8, set in one place, `SKILLSPECTOR_VERSION` in `lib/requirements.sh`, so its findings stay stable and Accepted findings keep matching (see [Accept findings](#accept-findings)). It comes from uv rather than Homebrew because Homebrew has no prebuilt `skillspector` for Intel Macs, or for an Intel Homebrew under Rosetta: there it compiles Rust, LLVM, GCC and Python from source, for hours. uv uses a prebuilt Python and prebuilt packages for the native libraries SkillSpector uses, on every supported platform.
+- **uv:** its official installer puts `uv` in `~/.local/bin`, on macOS and Linux alike. `UV_INSTALL_DIR` keeps it there even when `XDG_BIN_HOME` or `XDG_DATA_HOME` is set, which the installer would otherwise prefer. `UV_NO_MODIFY_PATH=1` stops it from editing your shell startup files: `~/.dotfiles/devtools` already puts `~/.local/bin` on `PATH`, so devtools stays the only thing managing it.
+- **SkillSpector:** uv installs it as a tool, with a prebuilt Python 3.13, and puts `skillspector` in `~/.local/bin`, which `UV_TOOL_BIN_DIR` sets whatever the `XDG_*` variables say. devtools installs exactly 2.13.8, set in one place, `SKILLSPECTOR_VERSION` in `lib/requirements.sh`, so its findings stay stable and Accepted findings keep matching (see [Accept findings](#accept-findings)). As for any Requirement, a newer `skillspector` already on `PATH` is used as it is. That fails closed: Accepted findings are tied to the SkillSpector version that recorded them, so under any other version they count again, and a skill that passes with 2.13.8 may be Refused there, never the reverse. It comes from uv rather than Homebrew because Homebrew has no prebuilt `skillspector` for Intel Macs, or for an Intel Homebrew under Rosetta: there it compiles Rust, LLVM, GCC and Python from source, for hours. uv uses a prebuilt Python and prebuilt packages for the native libraries SkillSpector uses, on every supported platform.
 - **Claude Code:** its official installer puts `claude` in `~/.local/bin`, on macOS and Linux alike.
 
 On a Linux distro with neither `apt-get` nor `dnf`, or on any other operating system, `devtools-bootstrap` stops before it checks any Requirement, whether or not Homebrew is installed.
@@ -112,7 +112,7 @@ A Requirement found below its required version is upgraded with `brew upgrade` w
 devtools-bootstrap: node at /Users/me/.nvm/versions/node/v22.19.0/bin/node is version 22.19.0, but 22.20 or later is required. Homebrew didn't install it, so upgrade it yourself, then run devtools-bootstrap again.
 ```
 
-For a too-old SkillSpector that Homebrew didn't install, the message also names the command that upgrades it, `uv tool install --python 3.13 skillspector==2.13.8`.
+A too-old SkillSpector always stops `devtools-bootstrap`, even one that Homebrew installed, and the message names the command that upgrades it, `uv tool install --python 3.13 skillspector==2.13.8`. It's never upgraded with `brew upgrade`, which would install whatever version Homebrew ships rather than the one devtools pins.
 
 ### 2. Install skills into the Skill store
 
@@ -211,13 +211,14 @@ For each source, `devtools-skill`:
 
 So what's Installed is exactly what was Evaluated, even if upstream moves on meanwhile, and a Refused skill never reaches the Skill store or any folder an agent reads. Evaluation is static analysis only (`--no-llm`), so it's free and repeatable, and never starts a Claude session. [ADR-0002](docs/adr/0002-evaluate-the-pinned-fetch-that-gets-installed.md) records why it works this way.
 
-A skill passes only when all three of these hold, so that one serious finding is never averaged away by the risk score:
+A skill passes only when all four of these hold, so that one serious finding is never averaged away by the risk score:
 
 - SkillSpector's analysis is complete, with or without caveats;
 - SkillSpector recommends the skill as `SAFE`;
-- no `HIGH` or `CRITICAL` finding remains.
+- no `HIGH` or `CRITICAL` finding remains;
+- the skill holds no symlink. SkillSpector doesn't follow symlinks, but Installing would copy what they point at, which then wouldn't have been scanned.
 
-Accepted findings don't count toward any of them.
+Accepted findings don't count toward any of them. A skill holding a symlink is still scanned, so that its Refusal says what SkillSpector found too.
 
 A Refused skill isn't Installed; the skills that passed still are. For each Refused skill, `devtools-skill` prints its risk score, SkillSpector's recommendation, the highest severity and the analysis status, then up to five findings, most severe first (rule, severity, `file:line` and the matched text), and the command that reproduces the scan. It exits 3 once the run finishes:
 
@@ -228,12 +229,9 @@ devtools-skill: warning: Refused diagnosing-bugs: risk score 27, CAUTION, highes
   to reproduce: git clone https://github.com/mattpocock/skills.git skills && git -C skills checkout <commit> && skillspector scan skills/skills/diagnosing-bugs --no-llm
 ```
 
-A skill with more than five findings gets an `and N more` line after them. The command to reproduce the scan clones the source into a folder named after the repo, checks out the commit that was Evaluated, and scans the skill's folder with `--no-llm`, as Evaluation did, adding `--baseline <file>` when the skill has Accepted findings. No report files are kept.
+A skill with more than five findings gets an `and N more` line after them. A skill holding symlinks gets `, and it holds symlinks, which SkillSpector doesn't follow` at the end of its first line, and a `symlink: <path>` line for each, before the command. The command to reproduce the scan clones the source into a folder named after the repo, checks out the commit that was Evaluated, and scans the skill's folder with `--no-llm`, as Evaluation did, adding `--baseline <file>` when the skill has Accepted findings. No report files are kept.
 
-Two kinds of skill skip the scan:
-
-- **A skill holding a symlink** is Refused, and its symlinks are listed. SkillSpector doesn't follow symlinks, but Installing would copy what they point at, which then wouldn't have been Evaluated.
-- **SkillSpector's own skill**, `skill-inspector` from `NVIDIA/SkillSpector`, is Installed without Evaluation. Source and name must both match exactly, so a `skill-inspector` from any other source, or from `nvidia/skillspector`, is Evaluated. `NVIDIA/SkillSpector` isn't a Skill source, so this skill is Installed only when you ask for it: `devtools-skill install NVIDIA/SkillSpector --skill skill-inspector`.
+One skill skips Evaluation: **SkillSpector's own skill**, `skill-inspector` from `NVIDIA/SkillSpector`, is Installed without it. Source and name must both match exactly, so a `skill-inspector` from any other source, or from `nvidia/skillspector`, is Evaluated. `NVIDIA/SkillSpector` isn't a Skill source, so this skill is Installed only when you ask for it: `devtools-skill install NVIDIA/SkillSpector --skill skill-inspector`.
 
 A scan that errors isn't a Refusal. When SkillSpector exits 2, such as when it hits a limit, `devtools-skill` prints SkillSpector's error and stops with exit 1, as it does when it can't read SkillSpector's report. Nothing from that source is Installed then, not even the skills that passed: an Evaluation that didn't happen never counts as a pass.
 
@@ -245,7 +243,7 @@ A scan that errors isn't a Refusal. When SkillSpector exits 2, such as when it h
 devtools-skill install vercel-labs/skills --skill find-skills
 ```
 
-- Skills already Installed from `SOURCE` are skipped, unscanned and unchanged: `install` never changes a skill in the store. When `--skill` names only those, nothing is fetched.
+- Skills already Installed from `SOURCE` are skipped, not Evaluated, and left unchanged: `install` never changes a skill in the store. When `--skill` names only those, nothing is fetched.
 - A skill of the same name in the store from another source is left alone, with a warning.
 - `--skill` naming a skill that `SOURCE` doesn't publish stops `install` before anything is Evaluated.
 
@@ -261,7 +259,7 @@ Skills are Installed pinned to a commit, and `npx skills update -g` leaves pinne
 
 With `SOURCE`, `update` covers the stored skills from `SOURCE`; without it, every stored skill, grouped by the source its lock entry records, with one fetch per source. `--skill NAME`, repeatable, narrows either to the skills it names.
 
-- A skill already at its source's current commit is reported up to date and left alone, unscanned. With every one up to date, nothing is fetched.
+- A skill already at its source's current commit is reported up to date and left alone, not Evaluated. With every one up to date, nothing is fetched.
 - A Refused newer version leaves the stored skill exactly as it was, files and lock entry, and `update` exits 3.
 - A stored skill that its source no longer publishes is left alone, with a warning.
 - `update` never Installs: `--skill` naming a skill that isn't in the store stops it, naming the `devtools-skill install` command to run instead. With nothing to Update, it says so.
@@ -290,7 +288,7 @@ Review the file, then commit it, so the skill passes on every machine. `accept` 
 An acceptance covers one exact version of the skill. SkillSpector fingerprints each finding by SkillSpector's version, the file the finding is in and that file's full text, so:
 
 - a finding counts again once the file it's in changes;
-- every Accepted finding counts again when devtools' SkillSpector version changes, until you review it and run `accept` again.
+- every Accepted finding counts again under any other SkillSpector version, such as after devtools' SkillSpector version changes, or with a newer `skillspector` on `PATH`, until you review it and run `accept` again with that version.
 
 So an acceptance never covers content you haven't seen. A skill whose name holds a `/`, or is `.` or `..`, can't have Accepted findings, and `accept` stops for it.
 
@@ -298,7 +296,16 @@ So an acceptance never covers content you haven't seen. A skill whose name holds
 
 Skills put in the Skill store before `devtools-skill`, or around it with `npx skills add -g`, were never Evaluated, and nothing checks the store after the fact. To bring an existing store under Evaluation:
 
-1. Remove the stored skills: `npx --yes skills@1.10.1 remove -g --all` removes every skill the `skills` CLI's global lock records.
+1. Move the Skill store and the `skills` CLI's global lock aside, so that no agent reads the skills and devtools no longer counts them as Installed:
+
+   ```sh
+   mv ~/.agents/skills ~/.agents/skills.before-evaluation
+   mv ~/.agents/.skill-lock.json ~/.agents/.skill-lock.json.before-evaluation
+   ```
+
+   With `XDG_STATE_HOME` set, the lock is `$XDG_STATE_HOME/skills/.skill-lock.json` instead. The lock also records skills installed globally for other agents: they stay where they are, but the `skills` CLI no longer tracks them. Delete the two moved copies once you no longer need them.
+
+   Don't use `npx skills remove -g --all` for this. Without `--agent`, `skills@1.10.1` also deletes every skill of the same name from each other agent's global folder, such as one of your own in `~/.claude/skills`. With `--agent codex`, it reports success but leaves the store's copy and its lock entry whenever another agent it finds installed still has that skill, as every agent that reads `~/.agents/skills`, such as Amp, does.
 2. Accept the findings you've reviewed, in the skills that Evaluation would Refuse, with `devtools-skill accept`, and commit the files.
 3. Run `devtools-bootstrap` again in your Target repos. It Evaluates and Installs the Skill sources' skills, and removes the links to any that were Refused.
 4. Install `find-skills` again, as it isn't from a Skill source: `devtools-skill install vercel-labs/skills --skill find-skills`.
@@ -322,13 +329,13 @@ Which source a skill came from, and the commit it was Installed at, are read fro
 ./check --yes    # install missing Requirements without asking
 ```
 
-`./check` ensures its own Requirements, shellcheck 0.11 or later, bats-core 1.5 or later and Node 20 or later, with the same single confirmation as `devtools-bootstrap`, and doesn't ask when `CI` is set. They're installed through Homebrew, so when one is missing, Homebrew is ensured too, first. With all three present, `./check` doesn't need Homebrew at all. Then it lints the scripts and tests with shellcheck and runs the tests with `bats test`.
+`./check` ensures its own Requirements, shellcheck 0.11 or later, bats-core 1.5 or later and Node 20 or later, with `npm`, with the same single confirmation as `devtools-bootstrap`, and doesn't ask when `CI` is set. They're installed through Homebrew, so when one is missing, Homebrew is ensured too, first. With all three present, `./check` doesn't need Homebrew at all. Then it lints the scripts and tests with shellcheck and runs the tests with `bats test`.
 
 The tests run the real entry points (`./install`, `./check`, `bin/devtools-bootstrap` and `bin/devtools-skill`) the way a user would, and never touch your machine. `HOME` and `TMPDIR` are temporary folders, Target repos are temporary git repos, and external commands such as `brew`, `git`, `node`, `npm`, `uv`, `skillspector`, `claude`, `curl`, `sudo` and `uname` are fakes on a temporary `PATH`. `test/helpers.bash` is the harness. The zsh startup test is skipped when zsh isn't installed.
 
 The fakes behind `devtools-skill` work together:
 
-- Skill sources are folders in a fake GitHub, which the fake `git ls-remote` and a fake `skills` package, `test/fakes/skills`, read. The fake `npm` installs that package.
+- Sources are folders in a fake GitHub, which the fake `git ls-remote` and a fake `skills` package, `test/fakes/skills`, read. The fake `npm` installs that package.
 - The fake `node` runs `lib/evaluation.mjs` and that package with your real Node, which is why `./check` needs Node.
 - The fake `skillspector` writes the JSON report that a test scripts for a skill, or a baseline of its findings, and exits as the real one does.
 - uv's official installer is served to the fake `curl`, as Homebrew's and Claude Code's are, and the fake `uv` installs SkillSpector from a fake PyPI.
@@ -344,9 +351,9 @@ CI ([`.github/workflows/check.yml`](.github/workflows/check.yml)) runs `make che
 | `bin/devtools-bootstrap` | the Bootstrap, and the Skill sources |
 | `bin/devtools-skill` | `install`, `update` and `accept`: the one way skills enter the Skill store |
 | `lib/requirements.sh` | one definition per Requirement, the pinned SkillSpector version, and `ensure_requirements` |
-| `lib/evaluation.sh` | Evaluation: the one pinned fetch, SkillSpector's scan and the pass rule, Accepted findings, and Installing from the fetch |
+| `lib/evaluation.sh` | Evaluation: the pinned `skills` package, the one pinned fetch, SkillSpector's scan and the pass rule, Accepted findings, and Installing from the fetch |
 | `lib/evaluation.mjs` | the Node helper that drives the `skills` package's JS API and reads SkillSpector's JSON reports for `lib/evaluation.sh` |
-| `lib/skills.sh` | the Skill store: reading the `skills` CLI's global lock, Linking, removing links, and the pinned `skills` version |
+| `lib/skills.sh` | the Skill store: reading the `skills` CLI's global lock, Linking, and removing links |
 | `lib/messages.sh` | the `info`, `warn` and `die` messages every Tool prints, and its `continue? [y/N]` question (`ask`) |
 | `lib/files.sh` | checking for a whole line in a text file, and adding one at the end |
 | `lib/platform.sh` | telling the supported platforms apart: macOS, Linux with `apt-get`, Linux with `dnf` |

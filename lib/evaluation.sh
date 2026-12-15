@@ -2,31 +2,26 @@
 # Evaluation (see GLOSSARY.md): the security check, with SkillSpector, of a
 # skill at the exact version about to enter the Skill store, and the one
 # pinned fetch it's both Evaluated and Installed from (ADR-0002). Needs
-# lib/messages.sh and lib/skills.sh, and git, Node, npm and SkillSpector on
-# PATH.
+# lib/messages.sh, and git, Node, npm and SkillSpector on PATH.
 #
-# A Tool works on one Skill source at a time, through one open fetch:
+# A Tool works on one source at a time, through one open fetch, with these
+# functions:
 #
 #   open_fetch SOURCE [COMMIT]    pin the GitHub owner/repo SOURCE to COMMIT,
-#                                 by default its default branch's commit (see
-#                                 default_branch_commit), and fetch it once.
-#                                 Sets fetch_commit, and fetch_names, the
-#                                 skills it publishes.
+#                                 by default its default branch's commit, and
+#                                 fetch it once
+#   fetch_skill_names             print the name of each skill it publishes
+#   fetch_publishes NAME          succeed when it publishes the skill NAME
 #   evaluate_and_install NAME...  Evaluate each skill NAME in the fetch, then
 #                                 Install those that pass from that same
 #                                 fetch. Sets refused_skills, the Refused ones.
+#   accept_findings NAME REASON   or else Accept the findings in the skill
+#                                 NAME, which Evaluation then doesn't count
 #   close_fetch                   delete the fetch
 #
-# and, for finer steps, such as working on a skill's folder without
-# Installing it:
-#
-#   default_branch_commit SOURCE  print the commit that open_fetch pins to
-#   fetch_folder NAME             print the folder of the skill NAME in the fetch
-#   evaluate NAME                 Evaluate it; sets verdict to passed or Refused
-#   install_from_fetch NAME...    Install those, at most once per fetch
-#   accept_findings NAME REASON   Accept the findings in the skill NAME, in its
-#                                 baseline_file, which evaluate then passes
-#                                 to SkillSpector
+# and default_branch_commit SOURCE, which prints the commit that open_fetch
+# pins to by default, for a caller to compare with before fetching. The
+# other functions here are internal to this module.
 #
 # Every function stops the Tool, through die, on anything that isn't a
 # verdict: a fetch, scan or Install that failed, or a report it can't read.
@@ -42,9 +37,11 @@
 # Install. The two talk through two named pipes in a temporary folder that
 # this module owns, along with the fetch and SkillSpector's reports.
 
-# Where the skills package is installed, with npm, at the version that
-# SKILLS_CLI pins (lib/skills.sh).
+# The skills package: the folder npm installs it into, and the npm package
+# spec that pins it, so that its API, lock and folder layout can't change
+# underneath devtools.
 SKILLS_PACKAGE=$HOME/.local/share/devtools
+SKILLS_PACKAGE_SPEC=skills@1.10.1
 
 # The Node helper, next to this file.
 EVALUATION_HELPER=${BASH_SOURCE[0]%/*}/evaluation.mjs
@@ -58,11 +55,12 @@ SKILLSPECTOR_BASELINES=$(cd "${BASH_SOURCE[0]%/*}/.." && pwd -P)/config/skillspe
 # How many of a Refused skill's findings are printed, most severe first.
 TOP_FINDINGS=5
 
-# The open fetch: its Skill source, as given, the commit it's pinned to, the
+# The open fetch: its source, as given, the commit it's pinned to, the
 # folder it's in, and the name and folder (relative to fetch_root) of each
-# skill it publishes. Then the temporary folder holding it all, and the
+# skill it publishes, in two arrays of the same length (bash 3.2 has no
+# associative arrays). Then the temporary folder holding it all, and the
 # helper's process.
-fetch_source="" fetch_commit="" fetch_root="" fetch_names=() fetch_paths=()
+fetch_source="" fetch_commit="" fetch_root="" fetch_names=() fetch_relative_folders=()
 fetch_work="" fetch_pid="" fetch_scans=0
 # The results: the last skill's verdict, and the skills that
 # evaluate_and_install Refused.
@@ -101,11 +99,11 @@ open_fetch() {
   # In the order the helper opens them, or both would wait forever.
   exec 7>"$fetch_work/requests" 8<"$fetch_work/replies"
 
-  fetch_root="" fetch_names=() fetch_paths=()
+  fetch_root="" fetch_names=() fetch_relative_folders=()
   while IFS=$'\t' read -r kind name path; do
     case $kind in
       root) fetch_root=$name ;;
-      skill) fetch_names+=("$name") && fetch_paths+=("$path") ;;
+      skill) fetch_names+=("$name") && fetch_relative_folders+=("$path") ;;
       listed) listed=1 && break ;;
     esac
   done <&8
@@ -125,23 +123,23 @@ default_branch_commit() {
 }
 
 # ensure_skills_package: install the skills package with npm into
-# SKILLS_PACKAGE, at the version that SKILLS_CLI pins, unless that version is
-# there already.
+# SKILLS_PACKAGE, at the version that SKILLS_PACKAGE_SPEC pins, unless that
+# version is there already.
 ensure_skills_package() {
   local manifest=$SKILLS_PACKAGE/node_modules/skills/package.json line
   local version_line='^  "version": "([^"]*)"'
   if [ -f "$manifest" ]; then
     while IFS= read -r line; do
       [[ $line =~ $version_line ]] || continue
-      [ "${BASH_REMATCH[1]}" != "${SKILLS_CLI#*@}" ] || return 0
+      [ "${BASH_REMATCH[1]}" != "${SKILLS_PACKAGE_SPEC#*@}" ] || return 0
       break
     done <"$manifest"
   fi
-  info "installing $SKILLS_CLI into $SKILLS_PACKAGE with npm"
+  info "installing $SKILLS_PACKAGE_SPEC into $SKILLS_PACKAGE with npm"
   # --save-exact, or npm records a range, ^1.10.1, in SKILLS_PACKAGE. The
   # rest keep npm to the install: no scripts, and no notices.
   npm install --prefix "$SKILLS_PACKAGE" --save-exact --ignore-scripts --no-audit --no-fund \
-    --no-update-notifier "$SKILLS_CLI" || die "couldn't install $SKILLS_CLI into $SKILLS_PACKAGE with npm"
+    --no-update-notifier "$SKILLS_PACKAGE_SPEC" || die "couldn't install $SKILLS_PACKAGE_SPEC into $SKILLS_PACKAGE with npm"
 }
 
 # close_fetch: delete the open fetch, if any, with SkillSpector's reports,
@@ -159,13 +157,25 @@ close_fetch() {
   fi
 }
 
-# fetch_path NAME: print the folder of the skill NAME, relative to the
-# fetch's own folder. Fails when the fetch has no such skill.
-fetch_path() {
+# fetch_skill_names: print the name of each skill the open fetch publishes,
+# one per line, in the order the skills package lists them.
+fetch_skill_names() {
+  [ ${#fetch_names[@]} -eq 0 ] || printf '%s\n' "${fetch_names[@]}"
+}
+
+# fetch_publishes NAME: succeed when the open fetch publishes a skill NAME.
+fetch_publishes() {
+  fetch_relative_folder "$1" >/dev/null
+}
+
+# fetch_relative_folder NAME: print the folder of the skill NAME in the open
+# fetch, relative to the fetch's own folder, fetch_root; . for the fetch's
+# own. Fails when the fetch has no such skill.
+fetch_relative_folder() {
   local i=0
   while [ "$i" -lt ${#fetch_names[@]} ]; do
     if [ "${fetch_names[$i]}" = "$1" ]; then
-      printf '%s\n' "${fetch_paths[$i]}"
+      printf '%s\n' "${fetch_relative_folders[$i]}"
       return 0
     fi
     i=$((i + 1))
@@ -173,11 +183,11 @@ fetch_path() {
   return 1
 }
 
-# fetch_folder NAME: print the folder of the skill NAME in the fetch. Fails
-# when the fetch has no such skill.
-fetch_folder() {
+# fetch_absolute_folder NAME: print the absolute path of the folder of the
+# skill NAME in the open fetch. Fails when the fetch has no such skill.
+fetch_absolute_folder() {
   local path
-  path=$(fetch_path "$1") || return 1
+  path=$(fetch_relative_folder "$1") || return 1
   case $path in
     .) printf '%s\n' "$fetch_root" ;;
     *) printf '%s\n' "$fetch_root/$path" ;;
@@ -204,17 +214,21 @@ evaluate_and_install() {
 
 # evaluate NAME: Evaluate the skill NAME in the open fetch, and set verdict to
 # passed or Refused. A Refused skill's summary goes to stderr: its risk
-# score, SkillSpector's recommendation, its most severe findings and the
-# command that reproduces them. SkillSpector's own skill passes unscanned,
-# and a skill holding a symlink is Refused unscanned.
+# score, SkillSpector's recommendation, its most severe findings, its
+# symlinks, if any, and the command that reproduces the scan. SkillSpector's
+# own skill passes without Evaluation.
 #
 # The pass rule (spec #13): the analysis is complete, SkillSpector
 # recommends the skill as SAFE, and no HIGH or CRITICAL finding remains. So a
 # serious finding is never averaged away by the score. The skill's Accepted
-# findings, if it has a baseline_file, don't count toward any of these.
+# findings, if it has a baseline_file, don't count toward any of these. And
+# (ADR-0002) the skill holds no symlink: SkillSpector doesn't follow them, but
+# Installing copies what they point at, which then wouldn't have been
+# scanned. A skill that holds one is still scanned, for its summary.
 evaluate() {
-  local name=$1 path folder links link baseline report status summary kind a b c d e
-  local complete="" analysis="" score="" recommendation="" highest="" findings=() i
+  local name=$1 relative_folder folder links link baseline report status summary
+  local kind fields complete="" analysis="" score="" recommendation="" highest=""
+  local rule severity where matched findings=() reason i
   # How SkillSpector scans, both here and in the command that reproduces it:
   # static analysis only, which is free and repeatable.
   local options=(--no-llm)
@@ -224,20 +238,10 @@ evaluate() {
     verdict=passed
     return 0
   fi
-  path=$(fetch_path "$name") || die "$fetch_source doesn't publish a skill named $name"
-  folder=$(fetch_folder "$name")
+  relative_folder=$(fetch_relative_folder "$name") || die "$fetch_source doesn't publish a skill named $name"
+  folder=$(fetch_absolute_folder "$name")
 
-  # SkillSpector doesn't follow symlinks, but Installing copies what they
-  # point at, which then wouldn't have been Evaluated.
   links=$(cd "$folder" && find . -type l | sort) || die "couldn't look inside the folder of $name"
-  if [ -n "$links" ]; then
-    verdict=Refused
-    warn "Refused $name: it holds symlinks, which SkillSpector doesn't follow"
-    while IFS= read -r link; do
-      printf '  %s\n' "${link#./}" >&2
-    done <<<"$links"
-    return 0
-  fi
   # The skill's Accepted findings don't count.
   if baseline=$(baseline_file "$name") && [ -e "$baseline" ]; then
     options+=(--baseline "$baseline")
@@ -257,32 +261,45 @@ evaluate() {
   summary=$(node "$EVALUATION_HELPER" report "$report" 7>&- 8<&-) ||
     die "couldn't read SkillSpector's report on $name, so nothing from $fetch_source is Installed"
 
-  while IFS=$'\t' read -r kind a b c d e; do
+  # The helper's lines (see lib/evaluation.mjs): one verdict, then the
+  # findings that count, most severe first.
+  while IFS=$'\t' read -r kind fields; do
     case $kind in
-      verdict) complete=$a analysis=$b score=$c recommendation=$d highest=$e ;;
-      finding) findings+=("$a $b $c \"$d\"") ;;
+      verdict) IFS=$'\t' read -r complete analysis score recommendation highest <<<"$fields" ;;
+      finding)
+        IFS=$'\t' read -r rule severity where matched <<<"$fields"
+        findings+=("$rule $severity $where \"$matched\"")
+        ;;
     esac
   done <<<"$summary"
   if [ "$complete" = true ] && [ "$recommendation" = SAFE ] &&
-    [ "$highest" != HIGH ] && [ "$highest" != CRITICAL ]; then
+    [ "$highest" != HIGH ] && [ "$highest" != CRITICAL ] && [ -z "$links" ]; then
     verdict=passed
     return 0
   fi
 
   verdict=Refused
-  warn "Refused $name: risk score $score, $recommendation, highest severity $highest, analysis $analysis"
+  reason="risk score $score, $recommendation, highest severity $highest, analysis $analysis"
+  [ -z "$links" ] || reason="$reason, and it holds symlinks, which SkillSpector doesn't follow"
+  warn "Refused $name: $reason"
   i=0
   while [ "$i" -lt ${#findings[@]} ] && [ "$i" -lt "$TOP_FINDINGS" ]; do
     printf '  %s\n' "${findings[$i]}" >&2
     i=$((i + 1))
   done
   [ "$i" -eq ${#findings[@]} ] || printf '  and %d more\n' $((${#findings[@]} - i)) >&2
-  printf '  to reproduce: %s\n' "$(reproduce_command "$path" "${options[@]}")" >&2
+  if [ -n "$links" ]; then
+    while IFS= read -r link; do
+      printf '  symlink: %s\n' "${link#./}" >&2
+    done <<<"$links"
+  fi
+  printf '  to reproduce: %s\n' "$(reproduce_command "$relative_folder" "${options[@]}")" >&2
 }
 
-# reproduce_command PATH OPTION...: print the command that reproduces the
-# scan, with OPTION..., of the skill whose folder in the open fetch is PATH:
-# in a fresh clone of the source, checked out at the fetch's commit.
+# reproduce_command FOLDER OPTION...: print the command that reproduces the
+# scan, with OPTION..., of the skill whose folder in the open fetch, relative
+# to the fetch's own, is FOLDER: in a fresh clone of the source, checked out
+# at the fetch's commit.
 reproduce_command() {
   local clone=${fetch_source#*/} folder command option
   folder=$clone/$1
@@ -313,7 +330,7 @@ baseline_file() {
 # version of the skill, and by this version of SkillSpector.
 accept_findings() {
   local name=$1 reason=$2 folder file line rule="" findings=()
-  folder=$(fetch_folder "$name") || die "$fetch_source doesn't publish a skill named $name"
+  folder=$(fetch_absolute_folder "$name") || die "$fetch_source doesn't publish a skill named $name"
   file=$(baseline_file "$name") || die "can't Accept the findings in a skill named $name"
   info "Accepting the findings in $name from $fetch_source at $fetch_commit"
   mkdir -p "${file%/*}" || die "couldn't make the folder for $file"

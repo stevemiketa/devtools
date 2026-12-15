@@ -29,14 +29,14 @@ REAL_NODE=$(command -v node || true)
 # isn't on PATH, it looks in $BREW_PREFIX, a sandbox folder, instead of
 # Homebrew's own prefixes (DEVTOOLS_HOMEBREW_PREFIXES). The login shell is
 # zsh, whatever the developer's own is; a test sets SHELL to try another.
-# XDG_STATE_HOME would point outside the sandbox, and colour settings change
-# what the skills CLI prints, so they're unset. TMPDIR is an empty sandbox
+# The XDG and uv folder settings would point outside the sandbox, so they're
+# unset, and so is CI, which ./check acts on. TMPDIR is an empty sandbox
 # folder, so a test can see what a Tool leaves behind there. Runs each test
 # from a temporary folder.
 setup_sandbox() {
   export HOME="$BATS_TEST_TMPDIR/home"
   export SHELL=/bin/zsh
-  unset XDG_STATE_HOME CI FORCE_COLOR NO_COLOR
+  unset XDG_STATE_HOME XDG_BIN_HOME XDG_DATA_HOME UV_INSTALL_DIR UV_TOOL_BIN_DIR CI
   export TMPDIR="$BATS_TEST_TMPDIR/tmp"
   FAKES="$BATS_TEST_TMPDIR/fakes"
   CALLS="$BATS_TEST_TMPDIR/calls"
@@ -213,11 +213,11 @@ else
 fi'
 }
 
-# publishes SOURCE NAME...: the Skill source SOURCE, a GitHub owner/repo,
+# publishes SOURCE NAME...: the source SOURCE, a GitHub owner/repo,
 # publishes the skills NAME..., each a folder holding a SKILL.md, in a fake
-# GitHub that the fake skills CLI (see npx_runs_skills), the fake skills
-# package (see npm_script) and the fake git (see git_script) read. Like a
-# push, it moves SOURCE's default branch to a new commit (see commit_of).
+# GitHub that the fake skills package (see npm_script) and the fake git (see
+# git_script) read. Like a push, it moves SOURCE's default branch to a new
+# commit (see commit_of).
 publishes() {
   local repo=$BATS_TEST_TMPDIR/github/$1 name
   for name in "${@:2}"; do
@@ -245,152 +245,60 @@ commit_of() {
 }
 
 # in_store SOURCE NAME...: SOURCE publishes the skills NAME..., and the Skill
-# store already holds them, Installed from SOURCE by the skills CLI.
+# store already holds them, put there by `npx skills add SOURCE -g -a codex
+# --skill NAME...`, around devtools-skill: each skill's folder is in
+# ~/.agents/skills, and the skills CLI's global lock records it at SOURCE's
+# commit now, but not pinned to it. The lock is written as skills@1.10.1
+# writes it, with JSON.stringify, every object's keys sorted and indented by
+# two spaces, in $XDG_STATE_HOME/skills/.skill-lock.json when XDG_STATE_HOME
+# is set, and in ~/.agents/.skill-lock.json otherwise.
 in_store() {
+  local name lock=$HOME/.agents/.skill-lock.json
+  [ -z "${XDG_STATE_HOME:-}" ] || lock=$XDG_STATE_HOME/skills/.skill-lock.json
   publishes "$@"
-  "$(skills_cli)" --yes skills@1.10.1 add "$1" -g -a codex --skill "${@:2}" -y >/dev/null
+  mkdir -p "$HOME/.agents/skills" "${lock%/*}"
+  for name in "${@:2}"; do
+    rm -rf "${HOME:?}/.agents/skills/$name"
+    cp -R "$BATS_TEST_TMPDIR/github/$1/skills/$name" "$HOME/.agents/skills/$name"
+  done
+  "$REAL_NODE" -e '
+    const fs = require("fs");
+    const [lock, source, commit, ...names] = process.argv.slice(1);
+    const json = fs.existsSync(lock) ? JSON.parse(fs.readFileSync(lock, "utf8")) : { dismissed: {}, skills: {}, version: 3 };
+    for (const name of names) {
+      json.skills[name] = {
+        commit,
+        installedAt: "2026-12-13T22:19:22.993Z",
+        skillFolderHash: "00b896d811adffad747c7ca30078d909d60c7f93",
+        skillPath: `skills/${name}/SKILL.md`,
+        source,
+        sourceType: "github",
+        sourceUrl: `https://github.com/${source}.git`,
+        updatedAt: "2026-12-13T22:19:22.993Z",
+      };
+    }
+    const sorted = (value) =>
+      value === null || typeof value !== "object" || Array.isArray(value)
+        ? value
+        : Object.fromEntries(Object.keys(value).sort().map((key) => [key, sorted(value[key])]));
+    fs.writeFileSync(lock, `${JSON.stringify(sorted(json), null, 2)}\n`);' \
+    "$lock" "$1" "$(commit_of "$1")" "${@:2}"
 }
 
-# offline [--after-listing]: the fake GitHub can't be reached, so the skills
-# CLI can't clone a Skill source to list or Install its skills. With
-# --after-listing, it goes offline only once a source has been listed.
+# offline: the fake GitHub can't be reached, so git ls-remote, npm and the
+# skills package's fetch all fail.
 offline() {
-  if [ "${1:-}" = --after-listing ]; then
-    touch "$BATS_TEST_TMPDIR/offline-after-listing"
-  else
-    touch "$BATS_TEST_TMPDIR/offline"
-  fi
+  touch "$BATS_TEST_TMPDIR/offline"
 }
 
 # online: the fake GitHub can be reached again.
 online() {
-  rm -f "$BATS_TEST_TMPDIR/offline" "$BATS_TEST_TMPDIR/offline-after-listing"
-}
-
-# npx_runs_skills: the script for a fake npx (see `fake`) that runs
-# `npx --yes skills@1.10.1 add ...` with the fake skills CLI:
-#
-#   fake npx "$(npx_runs_skills)"
-npx_runs_skills() {
-  printf 'exec %q "$@"\n' "$(skills_cli)"
-}
-
-# skills_cli: create the fake skills CLI if it isn't there yet, and print its
-# path. It takes npx's arguments, `--yes skills@1.10.1 add SOURCE ...`, and
-# fails on anything else. Like skills@1.10.1, it clones SOURCE from the fake
-# GitHub (see `publishes` and `offline`), then either lists its skills
-# (--list) or Installs the named ones into the Skill store at
-# ~/.agents/skills (-g -a codex --skill NAME... -y), overwriting any already
-# there, and records each one's source in its global lock. Its output and lock
-# follow skills@1.10.1's, captured in a sandbox HOME.
-skills_cli() {
-  local cli=$BATS_TEST_TMPDIR/skills-cli
-  if [ ! -f "$cli" ]; then
-    cat >"$cli" <<'EOF'
-#!/bin/bash
-sandbox=${0%/*}
-case "$1 $2 $3" in
-  "--yes skills@1.10.1 add") shift 3 ;;
-  *) echo "fake npx: unexpected call: npx $*" >&2; exit 1 ;;
-esac
-repo=$1 list="" global="" agent="" yes="" skills=""
-shift
-while [ $# -gt 0 ]; do
-  case $1 in
-    --list) list=1 ;;
-    -g) global=1 ;;
-    -a) agent=$2; shift ;;
-    --skill)
-      # A list option: it takes every word up to the next option.
-      while [ $# -gt 1 ] && [ "${2#-}" = "$2" ]; do skills="$skills $2"; shift; done
-      ;;
-    -y) yes=1 ;;
-    *) echo "fake skills: unexpected argument: $1" >&2; exit 1 ;;
-  esac
-  shift
-done
-
-# Colours, as the CLI picks them when stdout isn't a terminal: skill names
-# when CI or FORCE_COLOR is set and NO_COLOR isn't; its own glyphs whenever
-# FORCE_COLOR is set.
-bar='│' on='' off=''
-if [ -z "$NO_COLOR" ] && [ -n "$CI$FORCE_COLOR" ]; then on=$'\033[36m' off=$'\033[39m'; fi
-if [ -n "$FORCE_COLOR" ]; then bar=$'\033[90m│\033[39m'; fi
-
-printf '\n┌   skills \n%s\n\033[?25l%s\n' "$bar" "$bar"
-printf '◇  Source: https://github.com/%s.git\n\033[?25h\033[?25l%s\n' "$repo" "$bar"
-if [ -e "$sandbox/offline" ] || [ ! -d "$sandbox/github/$repo" ]; then
-  printf '■  Failed to clone repository\n%s  Failed to clone https://github.com/%s.git\n%s\n└  Installation failed\n\n' "$bar" "$repo" "$bar"
-  exit 1
-fi
-published=$sandbox/github/$repo/skills
-printf '◒  Cloning repository…\033[1G\033[J◇  Repository cloned\n\033[?25h\n%s\n' "$bar"
-
-if [ -n "$list" ]; then
-  printf '◇  Available Skills\nGeneral\n'
-  for dir in "$published"/*/; do
-    name=${dir%/} && name=${name##*/}
-    printf '%s\n%s    %s%s%s\n%s\n%s      The %s skill.\n' "$bar" "$bar" "$on" "$name" "$off" "$bar" "$bar" "$name"
-  done
-  printf '\n%s\n└  Use --skill <name> to install specific skills\n\n' "$bar"
-  if [ -e "$sandbox/offline-after-listing" ]; then
-    mv "$sandbox/offline-after-listing" "$sandbox/offline"
-  fi
-  exit 0
-fi
-
-if [ -z "$global" ] || [ "$agent" != codex ] || [ -z "$yes" ]; then
-  echo "fake skills: only add SOURCE -g -a codex --skill NAME... -y is faked" >&2
-  exit 1
-fi
-store=$HOME/.agents/skills
-if [ -n "$XDG_STATE_HOME" ]; then
-  lock=$XDG_STATE_HOME/skills/.skill-lock.json
-else
-  lock=$HOME/.agents/.skill-lock.json
-fi
-# The lock's entries, one file each, so that the lock can be written whole.
-entries=$sandbox/lock-entries$lock
-[ -f "$lock" ] || rm -rf "$entries"
-mkdir -p "$store" "$entries" "${lock%/*}"
-installed=""
-for name in $skills; do
-  # Names the source doesn't publish are ignored.
-  [ -d "$published/$name" ] || continue
-  rm -rf "${store:?}/$name"
-  cp -R "$published/$name" "$store/$name"
-  printf '    "%s": {\n      "commit": "dc4eb4d7e5e8c7a6720fb10d7823984ad11b49bf",\n      "installedAt": "2026-12-13T22:19:22.993Z",\n      "skillFolderHash": "00b896d811adffad747c7ca30078d909d60c7f93",\n      "skillPath": "skills/%s/SKILL.md",\n      "source": "%s",\n      "sourceType": "github",\n      "sourceUrl": "https://github.com/%s.git",\n      "updatedAt": "2026-12-13T22:19:22.993Z"\n    }' \
-    "$name" "$name" "$repo" "$repo" >"$entries/$name"
-  installed="$installed $name"
-done
-if [ -z "$installed" ]; then
-  printf '■  [SKILLS_NO_MATCHING_SKILLS] No matching skills found for:%s\n' "$skills"
-  exit 1
-fi
-{
-  printf '{\n  "dismissed": {},\n  "skills": {\n'
-  separator=""
-  for entry in "$entries"/*; do
-    printf '%s' "$separator"
-    cat "$entry"
-    separator=$',\n'
-  done
-  printf '\n  },\n  "version": 3\n}\n'
-} >"$lock"
-printf '◇  Installation complete\n%s\n' "$bar"
-for name in $installed; do
-  printf '%s  ✓ %s (copied)\n%s    → ~/.agents/skills/%s\n' "$bar" "$name" "$bar" "$name"
-done
-printf '%s\n└  Done!  Review skills before use; they run with full agent permissions.\n\n' "$bar"
-EOF
-    chmod +x "$cli"
-  fi
-  printf '%s\n' "$cli"
+  rm -f "$BATS_TEST_TMPDIR/offline"
 }
 
 # Fakes for devtools-skill ------------------------------------------------------
 #
-# devtools-skill pins a Skill source with git, fetches and Installs it with
+# devtools-skill pins a source with git, fetches and Installs it with
 # the skills package's JS API (installed with npm, run by Node through
 # lib/evaluation.mjs), and Evaluates each skill with SkillSpector (installed
 # with uv). Each is faked at the process boundary by a script below, for
@@ -516,8 +424,10 @@ EOF
 # uv_script: the script for a fake uv. Its --version prints what the real
 # one's does. Like `uv tool install [--python VERSION] NAME==VERSION`, it
 # installs the package NAME at VERSION from the fake PyPI (see
-# skillspector_on_pypi), putting its commands in ~/.local/bin, and fails as
-# uv does when PyPI has no such version.
+# skillspector_on_pypi), and fails as uv does when PyPI has no such version.
+# It puts the package's commands where the real one does (`uv tool dir
+# --bin`): in UV_TOOL_BIN_DIR, or else XDG_BIN_HOME, or else
+# XDG_DATA_HOME/../bin, or else ~/.local/bin.
 uv_script() {
   printf 'pypi=%q\n' "$BATS_TEST_TMPDIR/pypi"
   cat <<'EOF'
@@ -531,26 +441,46 @@ case $1 in
       echo "  ╰─▶ Because there is no version of $requirement and you require $requirement, we can conclude that your requirements are unsatisfiable." >&2
       exit 1
     fi
-    mkdir -p "$HOME/.local/bin"
-    cp "$package"/* "$HOME/.local/bin"
+    if [ -n "${UV_TOOL_BIN_DIR:-}" ]; then
+      bin=$UV_TOOL_BIN_DIR
+    elif [ -n "${XDG_BIN_HOME:-}" ]; then
+      bin=$XDG_BIN_HOME
+    elif [ -n "${XDG_DATA_HOME:-}" ]; then
+      bin=$XDG_DATA_HOME/../bin
+    else
+      bin=$HOME/.local/bin
+    fi
+    mkdir -p "$bin"
+    cp "$package"/* "$bin"
     ;;
 esac
 EOF
 }
 
 # uv_installer: serve uv's official installer for a fake curl (see `serve`).
-# Run with bash, it installs uv (see uv_script) in ~/.local/bin but leaves
-# PATH alone, like the real one. Unless UV_NO_MODIFY_PATH is set to something
-# other than 0, it also edits the shell startup files to add ~/.local/bin to
-# PATH, as the real one does. Each run is recorded as a call of uv-installer
-# (see `calls`), with the UV_NO_MODIFY_PATH it ran with.
+# Run with bash, it installs uv (see uv_script) but leaves PATH alone, like
+# the real one. It puts uv where the real one does: in UV_INSTALL_DIR, or
+# else XDG_BIN_HOME, or else XDG_DATA_HOME/../bin, or else ~/.local/bin.
+# Unless UV_NO_MODIFY_PATH is set to something other than 0, it also edits
+# the shell startup files to add ~/.local/bin to PATH, as the real one does.
+# Each run is recorded as a call of uv-installer (see `calls`), with the
+# UV_NO_MODIFY_PATH it ran with.
 uv_installer() {
   local download=$BATS_TEST_TMPDIR/uv-download
   fake_in "$download" uv "$(uv_script)"
   serve https://astral.sh/uv/install.sh "
 printf '%s\n' \"uv-installer UV_NO_MODIFY_PATH=\${UV_NO_MODIFY_PATH-}\" >> '$CALLS'
-mkdir -p \"\$HOME/.local/bin\"
-mv '$download/uv' \"\$HOME/.local/bin/uv\"
+if [ -n \"\${UV_INSTALL_DIR:-}\" ]; then
+  bin=\$UV_INSTALL_DIR
+elif [ -n \"\${XDG_BIN_HOME:-}\" ]; then
+  bin=\$XDG_BIN_HOME
+elif [ -n \"\${XDG_DATA_HOME:-}\" ]; then
+  bin=\$XDG_DATA_HOME/../bin
+else
+  bin=\$HOME/.local/bin
+fi
+mkdir -p \"\$bin\"
+mv '$download/uv' \"\$bin/uv\"
 if [ \"\${UV_NO_MODIFY_PATH:-0}\" = 0 ]; then
   for file in .profile .zshrc; do
     printf '%s\n' '. \"\$HOME/.local/bin/env\"' >> \"\$HOME/\$file\"
@@ -720,7 +650,7 @@ skillspector_reports() {
 
 # skillspector_reports_with_baseline NAME SCORE STATUS [FINDING...]: like
 # skillspector_reports, but for a scan of the skill NAME with a --baseline:
-# what it reports once the baseline's findings are suppressed.
+# what it reports once the baseline's findings are Accepted.
 skillspector_reports_with_baseline() {
   skillspector_reports "$1.baseline" "${@:2}"
 }
@@ -832,6 +762,66 @@ $issues
   }
 }
 EOF
+}
+
+# devtools-skill's Requirements, present ----------------------------------------
+#
+# Each of devtools-skill's Requirements, which the Bootstrap's include,
+# present at a version it accepts, with the fakes above. has_git and
+# has_node need fake_homebrew first.
+
+# has_git: git 2.54.0, from Homebrew, which works on Target repos.
+has_git() { formula git 2.54.0 git "$(git_script)"; }
+
+# has_node: Node 26.4.0, with npx and npm, as Homebrew's node formula
+# provides them.
+has_node() {
+  formula node 26.4.0 node "$(node_script)"
+  formula node 26.4.0 npx 'echo 11.6.2'
+  formula node 26.4.0 npm "$(npm_script)"
+}
+
+# has_uv: uv in ~/.local/bin, where its official installer puts it.
+has_uv() {
+  fake_in "$HOME/.local/bin" uv "$(uv_script)"
+  PATH=$HOME/.local/bin:$PATH
+}
+
+# has_skillspector [VERSION]: SkillSpector at VERSION, by default the one
+# devtools pins, in ~/.local/bin, where `uv tool install` puts its command.
+has_skillspector() {
+  fake_in "$HOME/.local/bin" skillspector "$(skillspector_script "${1:-2.13.8}")"
+  PATH=$HOME/.local/bin:$PATH
+}
+
+# skill_requirements_present: all of devtools-skill's Requirements are
+# present: Homebrew, git, Node, uv and SkillSpector.
+skill_requirements_present() {
+  fake_homebrew
+  has_git
+  has_node
+  has_uv
+  has_skillspector
+}
+
+# skills_package_installed: the skills package is in ~/.local/share/devtools
+# already, installed by devtools-skill on an earlier run (see npm_script),
+# whatever npm is on PATH now.
+skills_package_installed() {
+  fake_in "$BATS_TEST_TMPDIR/earlier-npm" npm "$(npm_script)"
+  "$BATS_TEST_TMPDIR/earlier-npm/npm" install --prefix "$HOME/.local/share/devtools" --save-exact skills@1.10.1 >/dev/null
+  forget_calls
+}
+
+# copy_clone: copy the devtools clone under test to $CLONE, a sandbox
+# folder, for a test to run the Tools from there, so that the Accepted
+# findings they write into the clone's config/, and the ones they read from
+# there, are the test's own.
+copy_clone() {
+  CLONE=$BATS_TEST_TMPDIR/devtools
+  mkdir "$CLONE"
+  cp -R "$REPO/bin" "$REPO/lib" "$CLONE"
+  CLONE=$(cd "$CLONE" && pwd -P)
 }
 
 # stored NAME [FIELD]: print the field FIELD of the skill NAME's entry

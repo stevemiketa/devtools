@@ -156,76 +156,78 @@ setup() { setup_sandbox; }
   [ ! -e "$BREW_PREFIX/bin/gh" ]
 }
 
-@test "a fake skills CLI lists a Skill source's skills, one name line each, and installs nothing" {
-  publishes mattpocock/skills grill-me tdd
-  fake npx "$(npx_runs_skills)"
+@test "in_store puts skills in the Skill store and records them in the global lock as skills@1.10.1's add does, unpinned, at the source's commit" {
+  publishes mattpocock/skills grill-me
+  in_store mattpocock/skills tdd
+  commit=$(commit_of mattpocock/skills)
 
-  run -0 npx --yes skills@1.10.1 add mattpocock/skills --list
-
-  has_line "│    grill-me"
-  has_line "│      The grill-me skill."
-  has_line "│    tdd"
-  [ ! -e "$HOME/.agents" ]
-}
-
-@test "a fake skills CLI colours skill names when CI is set, unless NO_COLOR is, like the real one" {
-  publishes mattpocock/skills tdd
-  fake npx "$(npx_runs_skills)"
-
-  run -0 env CI=true npx --yes skills@1.10.1 add mattpocock/skills --list
-  has_line $'│    \e[36mtdd\e[39m'
-
-  run -0 env CI=true NO_COLOR=1 npx --yes skills@1.10.1 add mattpocock/skills --list
-  has_line "│    tdd"
-}
-
-@test "a fake skills CLI installs skills into the Skill store and records their source in its global lock" {
-  publishes mattpocock/skills grill-me tdd
-  fake npx "$(npx_runs_skills)"
-
-  run -0 npx --yes skills@1.10.1 add mattpocock/skills -g -a codex --skill tdd -y
-
-  [ "$(ls "$HOME/.agents/skills")" = "tdd" ]
-  [ -f "$HOME/.agents/skills/tdd/SKILL.md" ]
-  # As skills@1.10.1 writes it, for a skill outside any plugin.
-  [ "$(cat "$HOME/.agents/.skill-lock.json")" = '{
-  "dismissed": {},
-  "skills": {
-    "tdd": {
-      "commit": "dc4eb4d7e5e8c7a6720fb10d7823984ad11b49bf",
-      "installedAt": "2026-12-13T22:19:22.993Z",
-      "skillFolderHash": "00b896d811adffad747c7ca30078d909d60c7f93",
-      "skillPath": "skills/tdd/SKILL.md",
-      "source": "mattpocock/skills",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/mattpocock/skills.git",
-      "updatedAt": "2026-12-13T22:19:22.993Z"
+  [ "$(ls "$HOME/.agents/skills")" = tdd ]
+  cmp "$HOME/.agents/skills/tdd/SKILL.md" github/mattpocock/skills/skills/tdd/SKILL.md
+  # As skills@1.10.1 writes an entry for a skill outside any plugin, with no
+  # ref, as `add` records none.
+  [ "$(cat "$HOME/.agents/.skill-lock.json")" = "{
+  \"dismissed\": {},
+  \"skills\": {
+    \"tdd\": {
+      \"commit\": \"$commit\",
+      \"installedAt\": \"2026-12-13T22:19:22.993Z\",
+      \"skillFolderHash\": \"00b896d811adffad747c7ca30078d909d60c7f93\",
+      \"skillPath\": \"skills/tdd/SKILL.md\",
+      \"source\": \"mattpocock/skills\",
+      \"sourceType\": \"github\",
+      \"sourceUrl\": \"https://github.com/mattpocock/skills.git\",
+      \"updatedAt\": \"2026-12-13T22:19:22.993Z\"
     }
   },
-  "version": 3
-}' ]
+  \"version\": 3
+}" ]
+
+  in_store someone/skills diagnose
+  [ "$(ls "$HOME/.agents/skills")" = "$(printf '%s\n' diagnose tdd)" ]
+  [ "$(stored diagnose source)" = someone/skills ]
+  [ "$(stored tdd source)" = mattpocock/skills ]
 }
 
-@test "a fake skills CLI keeps its global lock under XDG_STATE_HOME when that's set, like the real one" {
-  publishes mattpocock/skills tdd
-  fake npx "$(npx_runs_skills)"
+@test "in_store keeps the global lock under XDG_STATE_HOME when that's set, like skills@1.10.1" {
   export XDG_STATE_HOME=$HOME/state
 
-  run -0 npx --yes skills@1.10.1 add mattpocock/skills -g -a codex --skill tdd -y
+  in_store mattpocock/skills tdd
 
   [ -f "$HOME/state/skills/.skill-lock.json" ]
+  [ "$(stored tdd source)" = mattpocock/skills ]
   [ -d "$HOME/.agents/skills/tdd" ]
   [ ! -e "$HOME/.agents/.skill-lock.json" ]
 }
 
-@test "a fake skills CLI fails to clone a Skill source while offline" {
-  publishes mattpocock/skills tdd
-  fake npx "$(npx_runs_skills)"
-  offline
+@test "uv's fake official installer and the fake uv tool install put commands where the real ones do: UV_INSTALL_DIR or UV_TOOL_BIN_DIR, else XDG_BIN_HOME, else XDG_DATA_HOME/../bin, else ~/.local/bin" {
+  skillspector_on_pypi 2.13.8
+  # install_uv [NAME=VALUE...]: run uv's fake official installer with
+  # NAME=VALUE... in its environment, as `curl | env ... sh` would.
+  install_uv() {
+    uv_installer
+    env UV_NO_MODIFY_PATH=1 "$@" /bin/bash -c "$(curl -fsSL https://astral.sh/uv/install.sh)"
+  }
 
-  run -1 npx --yes skills@1.10.1 add mattpocock/skills --list
+  install_uv XDG_BIN_HOME="$HOME/xdg/bin" XDG_DATA_HOME="$HOME/data/share"
+  [ -x "$HOME/xdg/bin/uv" ]
+  install_uv XDG_DATA_HOME="$HOME/data/share"
+  [ -x "$HOME/data/bin/uv" ]
+  install_uv UV_INSTALL_DIR="$HOME/chosen" XDG_BIN_HOME="$HOME/xdg/bin"
+  [ -x "$HOME/chosen/uv" ]
+  install_uv
+  [ -x "$HOME/.local/bin/uv" ]
 
-  has_line "■  Failed to clone repository"
+  uv=$HOME/.local/bin/uv
+  rm -r "$HOME/xdg" "$HOME/data"
+  env XDG_BIN_HOME="$HOME/xdg/bin" XDG_DATA_HOME="$HOME/data/share" "$uv" tool install skillspector==2.13.8
+  [ -x "$HOME/xdg/bin/skillspector" ]
+  env XDG_DATA_HOME="$HOME/data/share" "$uv" tool install skillspector==2.13.8
+  [ -x "$HOME/data/bin/skillspector" ]
+  env UV_TOOL_BIN_DIR="$HOME/chosen" XDG_BIN_HOME="$HOME/xdg/bin" "$uv" tool install skillspector==2.13.8
+  [ -x "$HOME/chosen/skillspector" ]
+  [ ! -e "$HOME/.local/bin/skillspector" ]
+  "$uv" tool install skillspector==2.13.8
+  [ -x "$HOME/.local/bin/skillspector" ]
 }
 
 @test "a fake git answers ls-remote from the fake GitHub, whatever the case of owner/repo, and fails like the real one for a repo it lacks" {
@@ -353,8 +355,8 @@ fingerprints:
   [ "$(findings_in tdd.json)" = "0 SAFE " ]
 
   # An incomplete scan still makes a baseline, with a warning. Without a
-  # report scripted for a scan with a baseline, the baseline suppresses
-  # nothing.
+  # report scripted for a scan with a baseline, the baseline's findings
+  # still count.
   skillspector_reports wizard 5 partial 'DE1 LOW SKILL.md:2 .env'
   run -0 skillspector baseline skills/wizard --no-llm -o baselines/wizard.yaml
   has_line "Warning: Scan analysis is incomplete; the baseline accepts only observed findings and coverage gaps remain."

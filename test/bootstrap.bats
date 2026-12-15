@@ -19,13 +19,9 @@ setup() {
   # both, so there are no skills to Install unless a test says otherwise.
   in_store mattpocock/skills grill-me tdd
   skills_package_installed
-  # The Bootstrap runs from a copy of the clone under test, as devtools-skill
-  # does in test/skill.bats, so that the Accepted findings its devtools-skill
-  # reads from the clone's config/ are the sandbox's own.
-  CLONE=$BATS_TEST_TMPDIR/devtools
-  mkdir "$CLONE"
-  cp -R "$REPO/bin" "$REPO/lib" "$CLONE"
-  CLONE=$(cd "$CLONE" && pwd -P)
+  # The Bootstrap runs from a copy of the clone under test (see copy_clone),
+  # as devtools-skill does in test/skill.bats.
+  copy_clone
 }
 
 bootstrap() {
@@ -33,43 +29,16 @@ bootstrap() {
 }
 
 # The Bootstrap Installs skills by running the real bin/devtools-skill, so
-# that Tool's Requirements are faked as in test/skill.bats: git pins a Skill
-# source from the fake GitHub, Node runs lib/evaluation.mjs with the fake
-# skills package, and SkillSpector Evaluates each skill (see the fakes for
-# devtools-skill in helpers.bash).
+# that Tool's Requirements are faked as in test/skill.bats, with the helpers
+# for them in helpers.bash: git pins a Skill source from the fake GitHub,
+# Node runs lib/evaluation.mjs with the fake skills package, and
+# SkillSpector Evaluates each skill.
 
-# skills_package_installed: the skills package is in ~/.local/share/devtools
-# already, installed by devtools-skill on an earlier run (see npm_script).
-skills_package_installed() {
-  fake_in "$BATS_TEST_TMPDIR/earlier-npm" npm "$(npm_script)"
-  "$BATS_TEST_TMPDIR/earlier-npm/npm" install --prefix "$HOME/.local/share/devtools" --save-exact skills@1.10.1 >/dev/null
-  forget_calls
-}
-
-# Each of the Bootstrap's Requirements, present at a version it accepts. The
-# fakes print each command's real `--version` output, git works on the
-# Target repo (see git_script), and node runs Node scripts (see
-# node_script). has_git, has_node and has_gh need fake_homebrew first.
-has_git() { formula git 2.54.0 git "$(git_script)"; }
-# has_node: Node, with npx and npm, as Homebrew's node formula provides them.
-has_node() {
-  formula node 26.4.0 node "$(node_script)"
-  formula node 26.4.0 npx 'echo 11.6.2'
-  formula node 26.4.0 npm "$(npm_script)"
-}
+# The Bootstrap's own Requirements, present at a version it accepts. The
+# fakes print each command's real `--version` output. has_gh needs
+# fake_homebrew first.
 has_gh() {
   formula gh 2.95.0 gh 'echo "gh version 2.95.0 (2026-06-17)"; echo "https://github.com/cli/cli/releases/tag/v2.95.0"'
-}
-# has_uv: uv in ~/.local/bin, where its official installer puts it.
-has_uv() {
-  fake_in "$HOME/.local/bin" uv "$(uv_script)"
-  PATH=$HOME/.local/bin:$PATH
-}
-# has_skillspector [VERSION]: SkillSpector at VERSION, by default the one
-# devtools pins, in ~/.local/bin, where `uv tool install` puts its command.
-has_skillspector() {
-  fake_in "$HOME/.local/bin" skillspector "$(skillspector_script "${1:-2.13.8}")"
-  PATH=$HOME/.local/bin:$PATH
 }
 # has_claude [SCRIPT]: Claude Code, in ~/.local/bin, where its official
 # installer puts it (see fake_claude).
@@ -191,13 +160,10 @@ ignored_by() {
   printf '%s\n' "${rule%%:*}"
 }
 
-# requirements_present: all of the Bootstrap's Requirements are present.
+# requirements_present: all of the Bootstrap's Requirements are present:
+# devtools-skill's, then gh and Claude Code.
 requirements_present() {
-  fake_homebrew
-  has_git
-  has_node
-  has_uv
-  has_skillspector
+  skill_requirements_present
   has_gh
   has_claude
 }
@@ -741,6 +707,7 @@ requirements_present() {
   has_claude
   formula node@22 22.10.0 node 'echo v22.10.0'
   formula node@22 22.10.0 npx 'echo 10.9.3'
+  formula node@22 22.10.0 npm 'echo 10.9.3'
   bottle node@22 22.21.0 node "$(node_script 22.21.0)"
   bottle node@22 22.21.0 npx 'echo 10.9.4'
   bottle node@22 22.21.0 npm "$(npm_script)"
@@ -765,8 +732,10 @@ requirements_present() {
   has_claude
   formula node@20 20.11.0 node 'echo v20.11.0'
   formula node@20 20.11.0 npx 'echo 10.2.4'
+  formula node@20 20.11.0 npm 'echo 10.2.4'
   bottle node@20 20.19.5 node 'echo v20.19.5'
   bottle node@20 20.19.5 npx 'echo 10.8.2'
+  bottle node@20 20.19.5 npm 'echo 10.8.2'
   has_uv
   has_skillspector
   git_repo repo
@@ -785,6 +754,7 @@ requirements_present() {
   fake git 'echo "git version 2.54.0"'
   fake node 'echo v26.4.0'
   fake npx 'echo 11.17.0'
+  fake npm 'echo 11.17.0'
   has_claude
   has_uv
   has_skillspector
@@ -823,6 +793,7 @@ requirements_present() {
   has_claude
   fake_in "$BREW_PREFIX/bin" node 'echo v20.11.0'
   fake_in "$BREW_PREFIX/bin" npx 'echo 10.2.4'
+  fake_in "$BREW_PREFIX/bin" npm 'echo 10.2.4'
   has_uv
   has_skillspector
   git_repo repo
