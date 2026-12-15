@@ -29,14 +29,14 @@ REAL_NODE=$(command -v node || true)
 # isn't on PATH, it looks in $BREW_PREFIX, a sandbox folder, instead of
 # Homebrew's own prefixes (DEVTOOLS_HOMEBREW_PREFIXES). The login shell is
 # zsh, whatever the developer's own is; a test sets SHELL to try another.
-# XDG_STATE_HOME would point outside the sandbox, so it's unset, and so is CI,
-# which ./check acts on. TMPDIR is an empty sandbox
+# The XDG and uv folder settings would point outside the sandbox, so they're
+# unset, and so is CI, which ./check acts on. TMPDIR is an empty sandbox
 # folder, so a test can see what a Tool leaves behind there. Runs each test
 # from a temporary folder.
 setup_sandbox() {
   export HOME="$BATS_TEST_TMPDIR/home"
   export SHELL=/bin/zsh
-  unset XDG_STATE_HOME CI
+  unset XDG_STATE_HOME XDG_BIN_HOME XDG_DATA_HOME UV_INSTALL_DIR UV_TOOL_BIN_DIR CI
   export TMPDIR="$BATS_TEST_TMPDIR/tmp"
   FAKES="$BATS_TEST_TMPDIR/fakes"
   CALLS="$BATS_TEST_TMPDIR/calls"
@@ -424,8 +424,10 @@ EOF
 # uv_script: the script for a fake uv. Its --version prints what the real
 # one's does. Like `uv tool install [--python VERSION] NAME==VERSION`, it
 # installs the package NAME at VERSION from the fake PyPI (see
-# skillspector_on_pypi), putting its commands in ~/.local/bin, and fails as
-# uv does when PyPI has no such version.
+# skillspector_on_pypi), and fails as uv does when PyPI has no such version.
+# It puts the package's commands where the real one does (`uv tool dir
+# --bin`): in UV_TOOL_BIN_DIR, or else XDG_BIN_HOME, or else
+# XDG_DATA_HOME/../bin, or else ~/.local/bin.
 uv_script() {
   printf 'pypi=%q\n' "$BATS_TEST_TMPDIR/pypi"
   cat <<'EOF'
@@ -439,26 +441,46 @@ case $1 in
       echo "  ╰─▶ Because there is no version of $requirement and you require $requirement, we can conclude that your requirements are unsatisfiable." >&2
       exit 1
     fi
-    mkdir -p "$HOME/.local/bin"
-    cp "$package"/* "$HOME/.local/bin"
+    if [ -n "${UV_TOOL_BIN_DIR:-}" ]; then
+      bin=$UV_TOOL_BIN_DIR
+    elif [ -n "${XDG_BIN_HOME:-}" ]; then
+      bin=$XDG_BIN_HOME
+    elif [ -n "${XDG_DATA_HOME:-}" ]; then
+      bin=$XDG_DATA_HOME/../bin
+    else
+      bin=$HOME/.local/bin
+    fi
+    mkdir -p "$bin"
+    cp "$package"/* "$bin"
     ;;
 esac
 EOF
 }
 
 # uv_installer: serve uv's official installer for a fake curl (see `serve`).
-# Run with bash, it installs uv (see uv_script) in ~/.local/bin but leaves
-# PATH alone, like the real one. Unless UV_NO_MODIFY_PATH is set to something
-# other than 0, it also edits the shell startup files to add ~/.local/bin to
-# PATH, as the real one does. Each run is recorded as a call of uv-installer
-# (see `calls`), with the UV_NO_MODIFY_PATH it ran with.
+# Run with bash, it installs uv (see uv_script) but leaves PATH alone, like
+# the real one. It puts uv where the real one does: in UV_INSTALL_DIR, or
+# else XDG_BIN_HOME, or else XDG_DATA_HOME/../bin, or else ~/.local/bin.
+# Unless UV_NO_MODIFY_PATH is set to something other than 0, it also edits
+# the shell startup files to add ~/.local/bin to PATH, as the real one does.
+# Each run is recorded as a call of uv-installer (see `calls`), with the
+# UV_NO_MODIFY_PATH it ran with.
 uv_installer() {
   local download=$BATS_TEST_TMPDIR/uv-download
   fake_in "$download" uv "$(uv_script)"
   serve https://astral.sh/uv/install.sh "
 printf '%s\n' \"uv-installer UV_NO_MODIFY_PATH=\${UV_NO_MODIFY_PATH-}\" >> '$CALLS'
-mkdir -p \"\$HOME/.local/bin\"
-mv '$download/uv' \"\$HOME/.local/bin/uv\"
+if [ -n \"\${UV_INSTALL_DIR:-}\" ]; then
+  bin=\$UV_INSTALL_DIR
+elif [ -n \"\${XDG_BIN_HOME:-}\" ]; then
+  bin=\$XDG_BIN_HOME
+elif [ -n \"\${XDG_DATA_HOME:-}\" ]; then
+  bin=\$XDG_DATA_HOME/../bin
+else
+  bin=\$HOME/.local/bin
+fi
+mkdir -p \"\$bin\"
+mv '$download/uv' \"\$bin/uv\"
 if [ \"\${UV_NO_MODIFY_PATH:-0}\" = 0 ]; then
   for file in .profile .zshrc; do
     printf '%s\n' '. \"\$HOME/.local/bin/env\"' >> \"\$HOME/\$file\"

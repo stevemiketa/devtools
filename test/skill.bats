@@ -171,6 +171,28 @@ scanned() {
   [ "$(brew_changes)" = "" ]
 }
 
+@test "uv and SkillSpector are installed into ~/.local/bin and found in the same run, even when XDG_BIN_HOME or XDG_DATA_HOME would put them elsewhere" {
+  fake_homebrew
+  has_git
+  has_node
+  uv_installer
+  skillspector_on_pypi 2.13.8
+  # So that nothing is left to Install once the Requirements are.
+  in_store mattpocock/skills tdd
+  export XDG_BIN_HOME=$HOME/xdg/bin XDG_DATA_HOME=$HOME/data/share
+
+  run -0 skill install mattpocock/skills --skill tdd --yes </dev/null
+
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: missing Requirements to install: uv, SkillSpector 2.13.8 or later" \
+    "devtools-skill: installing uv" \
+    "devtools-skill: installing SkillSpector")" ]
+  [ -x "$HOME/.local/bin/uv" ]
+  [ -x "$HOME/.local/bin/skillspector" ]
+  [ ! -e "$HOME/xdg" ]
+  [ ! -e "$HOME/data" ]
+}
+
 @test "with uv present, missing SkillSpector is installed with exactly uv tool install --python 3.13 skillspector==2.13.8, and found later in the same run" {
   fake_homebrew
   has_git

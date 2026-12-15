@@ -166,12 +166,13 @@ requirement_uv() {
 }
 
 # install_uv: install uv with its official installer, the same on macOS and
-# Linux, then put uv on this run's PATH. UV_NO_MODIFY_PATH=1 stops the
-# installer from editing shell startup files: config/devtools already puts
-# ~/.local/bin on PATH.
+# Linux, into ~/.local/bin, then put uv on this run's PATH. UV_INSTALL_DIR
+# keeps it there even when XDG_BIN_HOME or XDG_DATA_HOME is set, which the
+# installer would otherwise prefer. UV_NO_MODIFY_PATH=1 stops the installer
+# from editing shell startup files: config/devtools already puts ~/.local/bin
+# on PATH.
 install_uv() {
-  run_installer uv https://astral.sh/uv/install.sh UV_NO_MODIFY_PATH=1
-  # It puts uv in ~/.local/bin.
+  run_installer uv https://astral.sh/uv/install.sh UV_INSTALL_DIR="$HOME/.local/bin" UV_NO_MODIFY_PATH=1
   PATH=$HOME/.local/bin:$PATH
 }
 
@@ -195,11 +196,12 @@ requirement_skillspector() {
   req_upgrade="${SKILLSPECTOR_INSTALL[*]}"
 }
 
-# install_skillspector: install SkillSpector with SKILLSPECTOR_INSTALL, then
-# put skillspector on this run's PATH.
+# install_skillspector: install SkillSpector with SKILLSPECTOR_INSTALL, its
+# command into ~/.local/bin, then put skillspector on this run's PATH.
+# UV_TOOL_BIN_DIR keeps it there even when XDG_BIN_HOME or XDG_DATA_HOME is
+# set, which uv would otherwise prefer.
 install_skillspector() {
-  "${SKILLSPECTOR_INSTALL[@]}" || die "${SKILLSPECTOR_INSTALL[*]} failed"
-  # uv puts the commands of the tools it installs in ~/.local/bin.
+  UV_TOOL_BIN_DIR=$HOME/.local/bin "${SKILLSPECTOR_INSTALL[@]}" || die "${SKILLSPECTOR_INSTALL[*]} failed"
   PATH=$HOME/.local/bin:$PATH
 }
 

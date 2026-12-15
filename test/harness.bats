@@ -199,6 +199,37 @@ setup() { setup_sandbox; }
   [ ! -e "$HOME/.agents/.skill-lock.json" ]
 }
 
+@test "uv's fake official installer and the fake uv tool install put commands where the real ones do: UV_INSTALL_DIR or UV_TOOL_BIN_DIR, else XDG_BIN_HOME, else XDG_DATA_HOME/../bin, else ~/.local/bin" {
+  skillspector_on_pypi 2.13.8
+  # install_uv [NAME=VALUE...]: run uv's fake official installer with
+  # NAME=VALUE... in its environment, as `curl | env ... sh` would.
+  install_uv() {
+    uv_installer
+    env UV_NO_MODIFY_PATH=1 "$@" /bin/bash -c "$(curl -fsSL https://astral.sh/uv/install.sh)"
+  }
+
+  install_uv XDG_BIN_HOME="$HOME/xdg/bin" XDG_DATA_HOME="$HOME/data/share"
+  [ -x "$HOME/xdg/bin/uv" ]
+  install_uv XDG_DATA_HOME="$HOME/data/share"
+  [ -x "$HOME/data/bin/uv" ]
+  install_uv UV_INSTALL_DIR="$HOME/chosen" XDG_BIN_HOME="$HOME/xdg/bin"
+  [ -x "$HOME/chosen/uv" ]
+  install_uv
+  [ -x "$HOME/.local/bin/uv" ]
+
+  uv=$HOME/.local/bin/uv
+  rm -r "$HOME/xdg" "$HOME/data"
+  env XDG_BIN_HOME="$HOME/xdg/bin" XDG_DATA_HOME="$HOME/data/share" "$uv" tool install skillspector==2.13.8
+  [ -x "$HOME/xdg/bin/skillspector" ]
+  env XDG_DATA_HOME="$HOME/data/share" "$uv" tool install skillspector==2.13.8
+  [ -x "$HOME/data/bin/skillspector" ]
+  env UV_TOOL_BIN_DIR="$HOME/chosen" XDG_BIN_HOME="$HOME/xdg/bin" "$uv" tool install skillspector==2.13.8
+  [ -x "$HOME/chosen/skillspector" ]
+  [ ! -e "$HOME/.local/bin/skillspector" ]
+  "$uv" tool install skillspector==2.13.8
+  [ -x "$HOME/.local/bin/skillspector" ]
+}
+
 @test "a fake git answers ls-remote from the fake GitHub, whatever the case of owner/repo, and fails like the real one for a repo it lacks" {
   fake git "$(git_script)"
   publishes mattpocock/skills tdd
