@@ -19,10 +19,17 @@ setup() {
   # both, so there are no skills to Install unless a test says otherwise.
   in_store mattpocock/skills grill-me tdd
   skills_package_installed
+  # The Bootstrap runs from a copy of the clone under test, as devtools-skill
+  # does in test/skill.bats, so that the Accepted findings its devtools-skill
+  # reads from the clone's config/ are the sandbox's own.
+  CLONE=$BATS_TEST_TMPDIR/devtools
+  mkdir "$CLONE"
+  cp -R "$REPO/bin" "$REPO/lib" "$CLONE"
+  CLONE=$(cd "$CLONE" && pwd -P)
 }
 
 bootstrap() {
-  "$REPO/bin/devtools-bootstrap" "$@"
+  "$CLONE/bin/devtools-bootstrap" "$@"
 }
 
 # The Bootstrap Installs skills by running the real bin/devtools-skill, so
