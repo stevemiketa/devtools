@@ -214,19 +214,21 @@ evaluate_and_install() {
 
 # evaluate NAME: Evaluate the skill NAME in the open fetch, and set verdict to
 # passed or Refused. A Refused skill's summary goes to stderr: its risk
-# score, SkillSpector's recommendation, its most severe findings and the
-# command that reproduces them. SkillSpector's own skill passes without
-# Evaluation, and a skill holding a symlink is Refused before SkillSpector
-# scans it.
+# score, SkillSpector's recommendation, its most severe findings, its
+# symlinks, if any, and the command that reproduces the scan. SkillSpector's
+# own skill passes without Evaluation.
 #
 # The pass rule (spec #13): the analysis is complete, SkillSpector
 # recommends the skill as SAFE, and no HIGH or CRITICAL finding remains. So a
 # serious finding is never averaged away by the score. The skill's Accepted
-# findings, if it has a baseline_file, don't count toward any of these.
+# findings, if it has a baseline_file, don't count toward any of these. And
+# (ADR-0002) the skill holds no symlink: SkillSpector doesn't follow them, but
+# Installing copies what they point at, which then wouldn't have been
+# scanned. A skill that holds one is still scanned, for its summary.
 evaluate() {
   local name=$1 relative_folder folder links link baseline report status summary
   local kind fields complete="" analysis="" score="" recommendation="" highest=""
-  local rule severity where matched findings=() i
+  local rule severity where matched findings=() reason i
   # How SkillSpector scans, both here and in the command that reproduces it:
   # static analysis only, which is free and repeatable.
   local options=(--no-llm)
@@ -239,17 +241,7 @@ evaluate() {
   relative_folder=$(fetch_relative_folder "$name") || die "$fetch_source doesn't publish a skill named $name"
   folder=$(fetch_absolute_folder "$name")
 
-  # SkillSpector doesn't follow symlinks, but Installing copies what they
-  # point at, which then wouldn't have been Evaluated.
   links=$(cd "$folder" && find . -type l | sort) || die "couldn't look inside the folder of $name"
-  if [ -n "$links" ]; then
-    verdict=Refused
-    warn "Refused $name: it holds symlinks, which SkillSpector doesn't follow"
-    while IFS= read -r link; do
-      printf '  %s\n' "${link#./}" >&2
-    done <<<"$links"
-    return 0
-  fi
   # The skill's Accepted findings don't count.
   if baseline=$(baseline_file "$name") && [ -e "$baseline" ]; then
     options+=(--baseline "$baseline")
@@ -281,19 +273,26 @@ evaluate() {
     esac
   done <<<"$summary"
   if [ "$complete" = true ] && [ "$recommendation" = SAFE ] &&
-    [ "$highest" != HIGH ] && [ "$highest" != CRITICAL ]; then
+    [ "$highest" != HIGH ] && [ "$highest" != CRITICAL ] && [ -z "$links" ]; then
     verdict=passed
     return 0
   fi
 
   verdict=Refused
-  warn "Refused $name: risk score $score, $recommendation, highest severity $highest, analysis $analysis"
+  reason="risk score $score, $recommendation, highest severity $highest, analysis $analysis"
+  [ -z "$links" ] || reason="$reason, and it holds symlinks, which SkillSpector doesn't follow"
+  warn "Refused $name: $reason"
   i=0
   while [ "$i" -lt ${#findings[@]} ] && [ "$i" -lt "$TOP_FINDINGS" ]; do
     printf '  %s\n' "${findings[$i]}" >&2
     i=$((i + 1))
   done
   [ "$i" -eq ${#findings[@]} ] || printf '  and %d more\n' $((${#findings[@]} - i)) >&2
+  if [ -n "$links" ]; then
+    while IFS= read -r link; do
+      printf '  symlink: %s\n' "${link#./}" >&2
+    done <<<"$links"
+  fi
   printf '  to reproduce: %s\n' "$(reproduce_command "$relative_folder" "${options[@]}")" >&2
 }
 

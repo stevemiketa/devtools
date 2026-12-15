@@ -211,13 +211,14 @@ For each source, `devtools-skill`:
 
 So what's Installed is exactly what was Evaluated, even if upstream moves on meanwhile, and a Refused skill never reaches the Skill store or any folder an agent reads. Evaluation is static analysis only (`--no-llm`), so it's free and repeatable, and never starts a Claude session. [ADR-0002](docs/adr/0002-evaluate-the-pinned-fetch-that-gets-installed.md) records why it works this way.
 
-A skill passes only when all three of these hold, so that one serious finding is never averaged away by the risk score:
+A skill passes only when all four of these hold, so that one serious finding is never averaged away by the risk score:
 
 - SkillSpector's analysis is complete, with or without caveats;
 - SkillSpector recommends the skill as `SAFE`;
-- no `HIGH` or `CRITICAL` finding remains.
+- no `HIGH` or `CRITICAL` finding remains;
+- the skill holds no symlink. SkillSpector doesn't follow symlinks, but Installing would copy what they point at, which then wouldn't have been scanned.
 
-Accepted findings don't count toward any of them.
+Accepted findings don't count toward any of them. A skill holding a symlink is still scanned, so that its Refusal says what SkillSpector found too.
 
 A Refused skill isn't Installed; the skills that passed still are. For each Refused skill, `devtools-skill` prints its risk score, SkillSpector's recommendation, the highest severity and the analysis status, then up to five findings, most severe first (rule, severity, `file:line` and the matched text), and the command that reproduces the scan. It exits 3 once the run finishes:
 
@@ -228,12 +229,9 @@ devtools-skill: warning: Refused diagnosing-bugs: risk score 27, CAUTION, highes
   to reproduce: git clone https://github.com/mattpocock/skills.git skills && git -C skills checkout <commit> && skillspector scan skills/skills/diagnosing-bugs --no-llm
 ```
 
-A skill with more than five findings gets an `and N more` line after them. The command to reproduce the scan clones the source into a folder named after the repo, checks out the commit that was Evaluated, and scans the skill's folder with `--no-llm`, as Evaluation did, adding `--baseline <file>` when the skill has Accepted findings. No report files are kept.
+A skill with more than five findings gets an `and N more` line after them. A skill holding symlinks gets `, and it holds symlinks, which SkillSpector doesn't follow` at the end of its first line, and a `symlink: <path>` line for each, before the command. The command to reproduce the scan clones the source into a folder named after the repo, checks out the commit that was Evaluated, and scans the skill's folder with `--no-llm`, as Evaluation did, adding `--baseline <file>` when the skill has Accepted findings. No report files are kept.
 
-Two kinds of skill skip the scan:
-
-- **A skill holding a symlink** is Refused, and its symlinks are listed. SkillSpector doesn't follow symlinks, but Installing would copy what they point at, which then wouldn't have been Evaluated.
-- **SkillSpector's own skill**, `skill-inspector` from `NVIDIA/SkillSpector`, is Installed without Evaluation. Source and name must both match exactly, so a `skill-inspector` from any other source, or from `nvidia/skillspector`, is Evaluated. `NVIDIA/SkillSpector` isn't a Skill source, so this skill is Installed only when you ask for it: `devtools-skill install NVIDIA/SkillSpector --skill skill-inspector`.
+One skill skips Evaluation: **SkillSpector's own skill**, `skill-inspector` from `NVIDIA/SkillSpector`, is Installed without it. Source and name must both match exactly, so a `skill-inspector` from any other source, or from `nvidia/skillspector`, is Evaluated. `NVIDIA/SkillSpector` isn't a Skill source, so this skill is Installed only when you ask for it: `devtools-skill install NVIDIA/SkillSpector --skill skill-inspector`.
 
 A scan that errors isn't a Refusal. When SkillSpector exits 2, such as when it hits a limit, `devtools-skill` prints SkillSpector's error and stops with exit 1, as it does when it can't read SkillSpector's report. Nothing from that source is Installed then, not even the skills that passed: an Evaluation that didn't happen never counts as a pass.
 

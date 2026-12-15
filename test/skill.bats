@@ -641,7 +641,7 @@ scanned() {
   [ "$(scanned | wc -l)" -eq 3 ]
 }
 
-@test "a skill holding a symlink is Refused, as SkillSpector doesn't follow it, so what it points at isn't Evaluated" {
+@test "a skill holding a symlink is Refused even when SkillSpector passes it, as SkillSpector doesn't follow symlinks; it's still scanned, and its summary lists them with the command that reproduces the scan" {
   skill_requirements_present
   skills_package_installed
   publishes mattpocock/skills grill-me tdd
@@ -650,15 +650,22 @@ scanned() {
   ln -s /etc/hosts github/mattpocock/skills/skills/tdd/refs/hosts
   pushed mattpocock/skills
   commit=$(commit_of mattpocock/skills)
+  # A scan that passes on its own.
+  skillspector_reports tdd 5 complete 'DE1 LOW SKILL.md:2 settings'
 
   run -3 skill install mattpocock/skills
 
   [ "$output" = "$(printf '%s\n' \
     "devtools-skill: Evaluating skills from mattpocock/skills at $commit: grill-me, tdd" \
-    "devtools-skill: warning: Refused tdd: it holds symlinks, which SkillSpector doesn't follow" \
-    "  more.md" \
-    "  refs/hosts" \
+    "devtools-skill: warning: Refused tdd: risk score 5, SAFE, highest severity LOW, analysis complete, and it holds symlinks, which SkillSpector doesn't follow" \
+    '  DE1 LOW SKILL.md:2 "settings"' \
+    "  symlink: more.md" \
+    "  symlink: refs/hosts" \
+    "  to reproduce: git clone https://github.com/mattpocock/skills.git skills && git -C skills checkout $commit && skillspector scan skills/skills/tdd --no-llm" \
     "devtools-skill: installing skills from mattpocock/skills: grill-me")" ]
+  read -r _ fetch _ <<<"$(calls skills.installSkills)"
+  [ "$(scanned)" = "$(printf '%s\n' "$fetch/skills/grill-me" "$fetch/skills/tdd")" ]
+  [[ "$(calls skills.installSkills)" == *'"skills":["grill-me"]'* ]]
   [ ! -e "$HOME/.agents/skills/tdd" ]
   [ -d "$HOME/.agents/skills/grill-me" ]
   no_fetch_left

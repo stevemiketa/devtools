@@ -15,5 +15,6 @@ Every skill is Evaluated with SkillSpector before it enters the Skill store, and
 - Skills are Installed pinned to a commit, and `npx skills update -g` leaves pinned skills alone, so Updating goes through `devtools-skill update`, which Evaluates the new version first.
 - devtools depends on the `skills` package's JS API (semver-stable, per its docs), not only its CLI.
 - Accepted findings are exact SkillSpector fingerprints, one baseline file per skill under `config/skillspector-baselines/<owner>/<repo>/<skill>.yaml`, because a fingerprint entry doesn't record which skill it belongs to. They are tied to the pinned SkillSpector version, so bumping it makes every Accepted finding count again until it is reviewed.
+- A skill holding a symlink is Refused, whatever SkillSpector finds in it: SkillSpector doesn't follow symlinks, but `installSkills` copies what a link inside the fetch points at, so the bytes Installed wouldn't be the bytes scanned. It is still scanned, so its Refusal reports the same summary and reproduce command as any other, and `installSkills` is given `symlinks: 'reject'` as a backstop.
 - SkillSpector's own skill, `skill-inspector` from `NVIDIA/SkillSpector`, is the one skill Installed without Evaluation, matched by source and name together.
 - A skill put in the store around devtools (`npx skills add -g`) is not Evaluated.
