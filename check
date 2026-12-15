@@ -21,6 +21,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 REQUIREMENTS=(
   'shellcheck>=0.11' # lint; older ones don't know bats' $stderr
   'bats-core>=1.5'   # the tests; test/helpers.bash needs 1.5
+  'node>=20'         # the tests run lib/evaluation.mjs, and test/fakes/skills
 )
 
 case "$*" in
