@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # The Bootstrap: validate the Target repo, ensure the Requirements, Install
 # missing skills into the Skill store, Link them into the Target repo, remove
-# the global Claude Code links that duplicate them, and run setup there last.
+# the Target repo's links to skills gone from the store and the global Claude
+# Code links that duplicate the Linked ones, and run setup there last.
 
 load helpers.bash
 
@@ -1037,6 +1038,147 @@ requirements_present() {
   has_line "devtools-bootstrap: removed the global link $HOME/.claude/skills/grill-me, so that Claude Code doesn't show grill-me twice"
   [ "$(readlink "$HOME/.claude/skills/tdd")" = ../../.agents/skills/tdd ]
   [ "$(ls "$HOME/.claude/skills")" = tdd ]
+}
+
+# Links to skills gone from the Skill store ------------------------------------
+
+@test "a link into the Skill store whose skill is gone from it is removed and reported, and the other links stay" {
+  requirements_present
+  git_repo repo
+  # Linked by an earlier run, as Linking links: old-skill has since gone.
+  mkdir -p repo/.claude/skills
+  ln -s "$HOME/.agents/skills/old-skill" repo/.claude/skills/old-skill
+
+  run -0 bootstrap repo
+
+  [ "$output" = "devtools-bootstrap: removed the link repo/.claude/skills/old-skill, as old-skill is no longer in the Skill store" ]
+  [ ! -L repo/.claude/skills/old-skill ]
+  [ "$(ls repo/.claude/skills)" = "$(printf '%s\n' grill-me tdd)" ]
+}
+
+@test "a link into the Skill store written another way, such as a relative link, is removed too when its skill is gone" {
+  requirements_present
+  git_repo repo
+  mkdir -p repo/.claude/skills
+  ln -s ../../../home/.agents/skills/old-skill repo/.claude/skills/old-skill
+  ln -s "$HOME/.agents/skills/retired/" repo/.claude/skills/retired
+
+  run -0 bootstrap repo
+
+  [ ${#lines[@]} -eq 2 ]
+  has_line "devtools-bootstrap: removed the link repo/.claude/skills/old-skill, as old-skill is no longer in the Skill store"
+  has_line "devtools-bootstrap: removed the link repo/.claude/skills/retired, as retired is no longer in the Skill store"
+  [ "$(ls repo/.claude/skills)" = "$(printf '%s\n' grill-me tdd)" ]
+}
+
+@test "a link into the Skill store whose skill is still there is kept, even to a skill that Linking doesn't Link, such as find-skills" {
+  requirements_present
+  in_store vercel-labs/skills find-skills
+  git_repo repo
+  mkdir -p repo/.claude/skills
+  ln -s "$HOME/.agents/skills/find-skills" repo/.claude/skills/find-skills
+  ln -s ../../../home/.agents/skills/tdd repo/.claude/skills/tdd
+
+  run -0 bootstrap repo
+
+  [ "$output" = "" ]
+  [ "$(readlink repo/.claude/skills/find-skills)" = "$HOME/.agents/skills/find-skills" ]
+  [ "$(readlink repo/.claude/skills/tdd)" = ../../../home/.agents/skills/tdd ]
+}
+
+@test "links elsewhere, even ones that lead nowhere, and the repo's own folders and files in .claude/skills are left alone" {
+  requirements_present
+  git_repo repo
+  mkdir -p repo/.claude/skills/my-skill elsewhere
+  echo "The repo's own skill." >repo/.claude/skills/my-skill/SKILL.md
+  echo "The repo's notes." >repo/.claude/skills/notes.txt
+  ln -s "$BATS_TEST_TMPDIR/elsewhere" repo/.claude/skills/other
+  # A copy of a Skill store somewhere else isn't the Skill store.
+  ln -s "$BATS_TEST_TMPDIR/backup/.agents/skills/old-skill" repo/.claude/skills/old-skill
+
+  run -0 bootstrap repo
+
+  [ "$output" = "" ]
+  [ "$(ls repo/.claude/skills)" = "$(printf '%s\n' grill-me my-skill notes.txt old-skill other tdd)" ]
+  [ "$(cat repo/.claude/skills/my-skill/SKILL.md)" = "The repo's own skill." ]
+  [ "$(cat repo/.claude/skills/notes.txt)" = "The repo's notes." ]
+  [ "$(readlink repo/.claude/skills/other)" = "$BATS_TEST_TMPDIR/elsewhere" ]
+  [ "$(readlink repo/.claude/skills/old-skill)" = "$BATS_TEST_TMPDIR/backup/.agents/skills/old-skill" ]
+}
+
+@test "a removed link's line in the exclude file is kept, and is the one used when its skill comes back" {
+  requirements_present
+  git_repo repo
+  mkdir -p repo/.claude/skills
+  ln -s "$HOME/.agents/skills/to-prd" repo/.claude/skills/to-prd
+  printf '%s\n' /.claude/skills/to-prd >>repo/.git/info/exclude
+
+  run -0 bootstrap repo
+
+  [ ! -L repo/.claude/skills/to-prd ]
+  [ "$(grep -cxF /.claude/skills/to-prd repo/.git/info/exclude)" = 1 ]
+
+  publishes mattpocock/skills to-prd
+  run -0 bootstrap repo
+
+  [ "$(readlink repo/.claude/skills/to-prd)" = "$HOME/.agents/skills/to-prd" ]
+  [ "$(grep -cxF /.claude/skills/to-prd repo/.git/info/exclude)" = 1 ]
+  [ "$(ignored_by repo .claude/skills/to-prd)" = .git/info/exclude ]
+}
+
+@test "in a Target repo that is a git worktree, where .git is a file, a link to a skill gone from the Skill store is removed, and its exclude line kept" {
+  requirements_present
+  git_repo main
+  command -p git -C main -c user.name=Test -c user.email=test@example.com -c commit.gpgsign=false \
+    commit -q --allow-empty -m init
+  command -p git -C main worktree add -q ../worktree
+  mkdir -p worktree/.claude/skills
+  ln -s "$HOME/.agents/skills/old-skill" worktree/.claude/skills/old-skill
+  printf '%s\n' /.claude/skills/old-skill >>main/.git/info/exclude
+
+  run -0 bootstrap worktree
+
+  [ -f worktree/.git ]
+  [ "$output" = "devtools-bootstrap: removed the link worktree/.claude/skills/old-skill, as old-skill is no longer in the Skill store" ]
+  [ ! -L worktree/.claude/skills/old-skill ]
+  [ "$(grep -cxF /.claude/skills/old-skill main/.git/info/exclude)" = 1 ]
+}
+
+@test "links to skills gone from the Skill store are removed after Linking and before setup" {
+  fake_homebrew
+  has_git
+  has_node
+  has_gh
+  # The setup session finds the link gone.
+  has_claude '[ ! -L .claude/skills/old-skill ]'
+  git_repo repo
+  mkdir -p repo/.claude/skills/grill-me
+  echo "The repo's own grill-me." >repo/.claude/skills/grill-me/SKILL.md
+  ln -s "$HOME/.agents/skills/old-skill" repo/.claude/skills/old-skill
+
+  run -0 bootstrap repo
+
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-bootstrap: warning: repo/.claude/skills/grill-me isn't a link into the Skill store, so it's left alone and grill-me isn't Linked" \
+    "devtools-bootstrap: removed the link repo/.claude/skills/old-skill, as old-skill is no longer in the Skill store")" ]
+  [ -n "$(sessions)" ]
+}
+
+@test "a re-run with no link left to remove changes nothing, and prints nothing for this step" {
+  requirements_present
+  git_repo repo
+  mkdir -p repo/.claude/skills
+  ln -s "$HOME/.agents/skills/old-skill" repo/.claude/skills/old-skill
+  run -0 bootstrap repo
+  [ -n "$output" ]
+  files=$(find repo/.claude "$HOME/.agents" | LC_ALL=C sort)
+  exclude=$(cat repo/.git/info/exclude)
+
+  run -0 bootstrap repo
+
+  [ "$output" = "" ]
+  [ "$(find repo/.claude "$HOME/.agents" | LC_ALL=C sort)" = "$files" ]
+  [ "$(cat repo/.git/info/exclude)" = "$exclude" ]
 }
 
 # Setup ------------------------------------------------------------------------

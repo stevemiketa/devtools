@@ -90,6 +90,35 @@ link_skills() {
   done
 }
 
+# remove_gone_links TARGET: remove each link in the Target repo TARGET's
+# .claude/skills that points into the Skill store, however it's written, at a
+# skill no longer there, and report it: the skill was removed from the store,
+# so the link leads nowhere. Leaves everything else there alone: the repo's
+# own skills, links elsewhere, even ones that lead nowhere, and links to
+# skills still in the store. A removed link's line in the exclude file stays:
+# it's harmless, and Linking uses it again if the skill comes back.
+remove_gone_links() {
+  local link to name
+  for link in "$1/.claude/skills"/*; do
+    [ -L "$link" ] || continue
+    # Where the link points, from the link's own folder when it's relative,
+    # and without the trailing slashes a link to a folder may have.
+    to=$(readlink "$link")
+    case $to in
+      /*) ;;
+      *) to=${link%/*}/$to ;;
+    esac
+    while [ "${to%/}" != "$to" ]; do to=${to%/}; done
+    name=${to##*/}
+    # The skill is gone, so only the folder it was in can be compared with
+    # the Skill store, by the filesystem, however that folder is spelled.
+    if [ "${to%/*}" -ef "$SKILL_STORE" ] && [ ! -e "$SKILL_STORE/$name" ]; then
+      rm "$link" || die "couldn't remove the link $link"
+      info "removed the link $link, as $name is no longer in the Skill store"
+    fi
+  done
+}
+
 # remove_global_links TARGET SOURCE...: remove each link in Claude Code's
 # global skills folder, ~/.claude/skills, to a skill in the Skill store from
 # one of the Skill sources SOURCE that the Target repo TARGET Links, and
