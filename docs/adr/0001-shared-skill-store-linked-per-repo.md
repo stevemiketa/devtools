@@ -11,6 +11,6 @@ Matt Pocock's skills are installed once into a shared Skill store at `~/.agents/
 ## Consequences
 
 - Agents whose global skill folder is `~/.agents/skills` (Codex, Cline, Pi, Warp, Zed and others) see every skill in every repo.
-- Updating the store changes every linked repo at once, so the Bootstrap never changes a skill already in it; it only adds missing ones. Updating is a deliberate, separate act.
+- Updating the store changes every linked repo at once, so the Bootstrap never changes a skill already in it; it only adds missing ones. Updating is a deliberate, separate act: `devtools-skill update`, which Evaluates the new version first ([ADR-0002](0002-evaluate-the-pinned-fetch-that-gets-installed.md)).
 - There is no per-repo pin of skill versions.
 - The links point into the user's home directory, so they are excluded from git through `.git/info/exclude`, and each machine runs the Bootstrap itself.
