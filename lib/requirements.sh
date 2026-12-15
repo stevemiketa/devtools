@@ -21,14 +21,18 @@
 #   req_version   a regex for the version in that command's `--version`
 #                 output, tried on each line; its first group is the version
 #   req_formula   the Homebrew formula that installs it, with `brew install`.
-#                 Homebrew is then ensured first, when this is missing,
-#                 whether or not the Tool declares it.
+#                 It then needs Homebrew (see req_needs).
 #   req_install   or instead, a function that installs it, and puts its
 #                 commands on PATH
+#   req_needs     optionally, the Requirement that req_install runs, such as
+#                 uv. It is then ensured first, when this is missing, whether
+#                 or not the Tool declares it.
 #   req_installable  optionally, a function that stops the Tool, through
 #                 die, when req_install can't work on this machine. It runs
 #                 when the Requirement is missing, before asking to install
 #                 anything.
+#   req_upgrade   optionally, the command that upgrades a too-old copy that
+#                 Homebrew didn't install, for the message that stops the Tool
 #
 # A too-old Requirement is upgraded the same way whatever it is, so no
 # definition says how: with `brew upgrade` when Homebrew installed the copy
@@ -154,6 +158,47 @@ install_claude_code() {
   PATH=$HOME/.local/bin:$PATH
 }
 
+requirement_uv() {
+  req_label=uv
+  req_commands=uv
+  req_version='^uv ([0-9]+(\.[0-9]+)*)'
+  req_install=install_uv
+}
+
+# install_uv: install uv with its official installer, the same on macOS and
+# Linux, then put uv on this run's PATH. UV_NO_MODIFY_PATH=1 stops the
+# installer from editing shell startup files: config/devtools already puts
+# ~/.local/bin on PATH.
+install_uv() {
+  run_installer uv https://astral.sh/uv/install.sh UV_NO_MODIFY_PATH=1
+  # It puts uv in ~/.local/bin.
+  PATH=$HOME/.local/bin:$PATH
+}
+
+# The one version of SkillSpector that devtools installs. Tools declare it as
+# "skillspector>=$SKILLSPECTOR_VERSION".
+SKILLSPECTOR_VERSION=2.13.8
+
+# SkillSpector comes from uv, not Homebrew: Homebrew has no prebuilt
+# skillspector for Intel Macs, where it compiles it from source for hours.
+requirement_skillspector() {
+  req_label=SkillSpector
+  req_commands=skillspector
+  req_version='^SkillSpector v([0-9]+(\.[0-9]+)*)'
+  req_install=install_skillspector
+  req_needs=uv
+  req_upgrade="uv tool install --python 3.13 skillspector==$SKILLSPECTOR_VERSION"
+}
+
+# install_skillspector: install SkillSpector at its one version as a uv tool,
+# with a prebuilt Python, then put skillspector on this run's PATH.
+install_skillspector() {
+  uv tool install --python 3.13 "skillspector==$SKILLSPECTOR_VERSION" ||
+    die "uv tool install --python 3.13 skillspector==$SKILLSPECTOR_VERSION failed"
+  # uv puts the commands of the tools it installs in ~/.local/bin.
+  PATH=$HOME/.local/bin:$PATH
+}
+
 requirement_shellcheck() {
   req_label=shellcheck
   req_commands=shellcheck
@@ -172,31 +217,31 @@ requirement_bats_core() {
 
 # ensure_requirements --ask|--yes REQUIREMENT...
 #
-# Check every REQUIREMENT without changing anything, plus Homebrew when a
-# missing one installs through it (see req_formula). List the missing ones
-# and the too-old ones that Homebrew installed, then ask once whether to
-# continue (--ask) or don't ask (--yes). Then, in order, check each of them
-# again and act on what's found by then: install it when it's missing,
-# upgrade it with `brew upgrade` when it's too old, and skip it when it's
-# present, because installing an earlier one brought it.
+# Check every REQUIREMENT without changing anything, plus the Requirement that
+# a missing one installs through, such as Homebrew (see req_needs). List the
+# missing ones and the too-old ones that Homebrew installed, then ask once
+# whether to continue (--ask) or don't ask (--yes). Then, in order, check each
+# of them again and act on what's found by then: install it when it's
+# missing, upgrade it with `brew upgrade` when it's too old, and skip it when
+# it's present, because installing an earlier one brought it.
 #
 # Stops the Tool, through die, on an unsupported platform, when the user
 # declines, when a missing Requirement can't be installed on this machine, or
 # when a too-old Requirement wasn't installed by Homebrew.
 ensure_requirements() {
   local confirm=$1 requirement planned missing="" too_old="" action formula
-  local homebrew_declared="" homebrew_needed=""
+  local declared=" " needed="" first first_missing=""
   shift
   ensure_supported_platform
-  planned=()
+  planned=() first=()
   for requirement in "$@"; do
     check_requirement "$requirement"
-    [ "$req_name" != homebrew ] || homebrew_declared=1
+    declared="$declared$req_name "
     case $req_state in
       present) continue ;;
       missing)
         [ -z "$req_installable" ] || "$req_installable"
-        [ -z "$req_formula" ] || homebrew_needed=1
+        needed="$needed $req_needs"
         missing="$missing${missing:+, }$(describe_requirement)"
         ;;
       too-old)
@@ -206,17 +251,22 @@ ensure_requirements() {
     esac
     planned+=("$requirement")
   done
-  # Homebrew installs the Requirements that have a formula. A Tool that
-  # doesn't declare it gets it anyway, first, when one of those is missing.
-  if [ -n "$homebrew_needed" ] && [ -z "$homebrew_declared" ]; then
-    check_requirement homebrew
-    if [ "$req_state" = missing ]; then
-      "$req_installable"
-      missing="$(describe_requirement), $missing"
-      planned=(homebrew "${planned[@]}")
-    fi
-  fi
   [ ${#planned[@]} -gt 0 ] || return 0
+  # A Tool that doesn't declare the Requirement that a missing one installs
+  # through gets it anyway, first, when it's missing too.
+  for requirement in $needed; do
+    case $declared in *" $requirement "*) continue ;; esac
+    declared="$declared$requirement "
+    check_requirement "$requirement"
+    [ "$req_state" = missing ] || continue
+    [ -z "$req_installable" ] || "$req_installable"
+    first+=("$requirement")
+    first_missing="$first_missing$(describe_requirement), "
+  done
+  if [ ${#first[@]} -gt 0 ]; then
+    planned=("${first[@]}" "${planned[@]}")
+    missing=$first_missing$missing
+  fi
 
   [ -z "$missing" ] || info "missing Requirements to install: $missing"
   [ -z "$too_old" ] || info "too-old Requirements to upgrade with Homebrew: $too_old"
@@ -264,10 +314,11 @@ ensure_requirements() {
 
 # stop_unless_homebrews: stop the Tool, through die, unless Homebrew
 # installed the copy found of the loaded too-old Requirement. Only Homebrew's
-# copies are upgraded; any other is left to the user's own version manager.
+# copies are upgraded; any other is left to the user's own version manager,
+# or to the req_upgrade command, which the message names.
 stop_unless_homebrews() {
   homebrew_formula "$req_path" >/dev/null ||
-    die "$(describe_too_old). Homebrew didn't install it, so upgrade it yourself, then run ${0##*/} again."
+    die "$(describe_too_old). Homebrew didn't install it, so upgrade it yourself${req_upgrade:+ with \`$req_upgrade\`}, then run ${0##*/} again."
 }
 
 # homebrew_formula PATH: print the Homebrew formula that the command at PATH
@@ -311,8 +362,9 @@ check_requirement() {
   req_name=${1%%>=*}
   req_minimum=
   case $1 in *'>='*) req_minimum=${1#*>=} ;; esac
-  req_formula="" req_install="" req_installable=""
+  req_formula="" req_install="" req_needs="" req_installable="" req_upgrade=""
   "requirement_${req_name//-/_}"
+  [ -z "$req_formula" ] || req_needs=homebrew
 
   req_state=missing req_path="" req_found=""
   for command in $req_commands; do
