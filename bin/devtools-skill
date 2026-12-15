@@ -1,0 +1,97 @@
+#!/bin/bash
+# devtools-skill: Evaluate skills with SkillSpector, and Install into the
+# Skill store only those that pass (see ADR-0002).
+#
+#   devtools-skill install SOURCE [--skill NAME]... [--yes]
+#
+# SOURCE is a GitHub owner/repo, and --skill, repeatable, chooses skills from
+# it. --yes installs missing Requirements without asking.
+set -euo pipefail
+
+# Follow this Tool's ~/bin link back to the clone, then load the shared modules.
+self=${BASH_SOURCE[0]}
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+DEVTOOLS_ROOT=$(cd "$(dirname "$self")/.." && pwd -P)
+# shellcheck source=lib/messages.sh
+. "$DEVTOOLS_ROOT/lib/messages.sh"
+# shellcheck source=lib/platform.sh
+. "$DEVTOOLS_ROOT/lib/platform.sh"
+# shellcheck source=lib/requirements.sh
+. "$DEVTOOLS_ROOT/lib/requirements.sh"
+
+# devtools-skill's Requirements, in the order they are installed. Each is
+# defined in lib/requirements.sh. NAME>=VERSION accepts VERSION or later.
+REQUIREMENTS=(
+  homebrew      # installs git and Node
+  git           # the skills package fetches sources with it; Homebrew
+  'node>=22.20' # runs the skills package; the skills CLI's minimum
+  uv            # installs SkillSpector
+  "skillspector>=$SKILLSPECTOR_VERSION" # Evaluates skills
+)
+
+USAGE="usage: devtools-skill install SOURCE [--skill NAME]... [--yes]"
+
+# Each command is a function, COMMAND_command, that takes the command's
+# arguments.
+main() {
+  case ${1:-} in
+    install) shift && install_command "$@" ;;
+    *) die "$USAGE" ;;
+  esac
+}
+
+# install_command SOURCE [--skill NAME]... [--yes]
+install_command() {
+  local source="" confirm=--ask skills=()
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --yes) confirm=--yes ;;
+      --skill)
+        case ${2:--} in -*) die "$USAGE" ;; esac
+        skills+=("$2")
+        shift
+        ;;
+      -*) die "$USAGE" ;;
+      *)
+        [ -z "$source" ] || die "$USAGE"
+        source=$1
+        ;;
+    esac
+    shift
+  done
+  [ -n "$source" ] || die "$USAGE"
+  ensure_github_repo "$source"
+
+  ensure_requirements "$confirm" "${REQUIREMENTS[@]}"
+  evaluate_and_install "$source" ${skills[@]+"${skills[@]}"}
+}
+
+# ensure_github_repo SOURCE: stop the Tool, through die, unless SOURCE is a
+# GitHub owner/repo: the only kind of source that can be pinned to a commit
+# (see ADR-0002). A path, a URL or an owner/repo@ref isn't one. An owner/repo
+# is taken for GitHub's even when a local folder has that name.
+ensure_github_repo() {
+  local owner_repo='^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$'
+  if [[ $1 =~ $owner_repo ]]; then
+    case ${1#*/} in
+      . | ..) ;;
+      *) return 0 ;;
+    esac
+  fi
+  die "$1 isn't a GitHub owner/repo, such as mattpocock/skills: only those can be pinned to a commit, so local paths, URLs and @refs aren't supported"
+}
+
+# evaluate_and_install SOURCE [NAME...]: Evaluate the skills NAME... from
+# SOURCE, or every skill it publishes when there's no NAME, and Install those
+# that pass. Not built yet, so it stops the Tool.
+evaluate_and_install() {
+  die "install is not implemented yet"
+}
+
+main "$@"
