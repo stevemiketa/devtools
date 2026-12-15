@@ -3,9 +3,13 @@
 # Skill store only those that pass (see ADR-0002).
 #
 #   devtools-skill install SOURCE [--skill NAME]... [--yes]
+#   devtools-skill update [SOURCE] [--skill NAME]... [--yes]
 #
-# SOURCE is a GitHub owner/repo, and --skill, repeatable, chooses skills from
-# it. --yes installs missing Requirements without asking.
+# install Installs skills that SOURCE, a GitHub owner/repo, publishes and the
+# Skill store lacks. update Evaluates the newer version of skills already in
+# the store, from SOURCE or else from every source, and Updates those that
+# pass. --skill, repeatable, chooses skills. --yes installs missing
+# Requirements without asking.
 #
 # Exits 0 when everything asked for passed or was already present, 1 on a
 # failure, and 3 when the run finished but at least one skill was Refused.
@@ -44,14 +48,20 @@ REQUIREMENTS=(
   "skillspector>=$SKILLSPECTOR_VERSION" # Evaluates skills
 )
 
+# Each command's usage line: install's, then update's.
 USAGE="usage: devtools-skill install SOURCE [--skill NAME]... [--yes]"
+UPDATE_USAGE="usage: devtools-skill update [SOURCE] [--skill NAME]... [--yes]"
 
 # Each command is a function, COMMAND_command, that takes the command's
 # arguments.
 main() {
   case ${1:-} in
     install) shift && install_command "$@" ;;
-    *) die "$USAGE" ;;
+    update) shift && update_command "$@" ;;
+    *)
+      printf '%s: %s\n' "${0##*/}" "$USAGE" >&2
+      die "$UPDATE_USAGE"
+      ;;
   esac
 }
 
@@ -88,14 +98,18 @@ install_command() {
 # (see ADR-0002). A path, a URL or an owner/repo@ref isn't one. An owner/repo
 # is taken for GitHub's even when a local folder has that name.
 ensure_github_repo() {
+  is_github_repo "$1" ||
+    die "$1 isn't a GitHub owner/repo, such as mattpocock/skills: only those can be pinned to a commit, so local paths, URLs and @refs aren't supported"
+}
+
+# is_github_repo SOURCE: succeed when SOURCE is a GitHub owner/repo (see
+# ensure_github_repo).
+is_github_repo() {
   local owner_repo='^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$'
-  if [[ $1 =~ $owner_repo ]]; then
-    case ${1#*/} in
-      . | ..) ;;
-      *) return 0 ;;
-    esac
-  fi
-  die "$1 isn't a GitHub owner/repo, such as mattpocock/skills: only those can be pinned to a commit, so local paths, URLs and @refs aren't supported"
+  [[ $1 =~ $owner_repo ]] || return 1
+  case ${1#*/} in
+    . | ..) return 1 ;;
+  esac
 }
 
 # install_missing SOURCE [NAME...]: Evaluate the skills NAME... from the
@@ -134,6 +148,117 @@ install_missing() {
     wanted+=("$name")
   done
   [ ${#wanted[@]} -eq 0 ] || evaluate_and_install "${wanted[@]}"
+  close_fetch
+}
+
+# update_command [SOURCE] [--skill NAME]... [--yes]
+update_command() {
+  local source="" confirm=--ask skills=() stored name sources=() refused=()
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --yes) confirm=--yes ;;
+      --skill)
+        case ${2:--} in -*) die "$UPDATE_USAGE" ;; esac
+        skills+=("$2")
+        shift
+        ;;
+      -*) die "$UPDATE_USAGE" ;;
+      *)
+        [ -z "$source" ] || die "$UPDATE_USAGE"
+        source=$1
+        ;;
+    esac
+    shift
+  done
+  [ -z "$source" ] || ensure_github_repo "$source"
+
+  ensure_requirements "$confirm" "${REQUIREMENTS[@]}"
+  # Updating never Installs a skill: that's what install is for.
+  if [ -n "$source" ]; then
+    stored=$(skills_in_store "$source")
+  else
+    stored=$(stored_skills | cut -f1)
+  fi
+  for name in ${skills[@]+"${skills[@]}"}; do
+    is_line_of "$name" "$stored" ||
+      die "$name isn't in the Skill store${source:+ from $source}, so it can't be Updated; Install it with devtools-skill install ${source:-SOURCE} --skill $name"
+  done
+
+  if [ -n "$source" ]; then
+    sources=("$source")
+  else
+    while IFS= read -r source; do
+      sources+=("$source")
+    done < <(stored_sources ${skills[@]+"${skills[@]}"})
+    [ ${#sources[@]} -gt 0 ] || info "the Skill store holds no skills to Update"
+  fi
+  for source in ${sources[@]+"${sources[@]}"}; do
+    update_stored "$source" ${skills[@]+"${skills[@]}"}
+    refused+=(${refused_skills[@]+"${refused_skills[@]}"})
+  done
+  # The run finished, but at least one newer version was Refused.
+  [ ${#refused[@]} -eq 0 ] || exit 3
+}
+
+# stored_sources [NAME...]: print, once each and in order, the Skill source
+# of each skill in the Skill store, or of the skills NAME... in it.
+stored_sources() {
+  local name source _
+  stored_skills | while IFS=$'\t' read -r name source _; do
+    [ $# -eq 0 ] || is_one_of "$name" "$@" || continue
+    printf '%s\n' "$source"
+  done | LC_ALL=C sort -u
+}
+
+# update_stored SOURCE [NAME...]: Update each skill in the Skill store from
+# the Skill source SOURCE, or the skills NAME... among them, to SOURCE's
+# default branch's commit: Evaluate those Installed at another commit, from
+# one pinned fetch, and replace the ones that pass with that fetch's copy.
+# Skills already at that commit are left alone, unscanned, and so are those
+# SOURCE no longer publishes, and every one when SOURCE, as the lock records
+# it, isn't a GitHub owner/repo. A Refused skill keeps its stored version,
+# files and lock entry, as installSkills is never given it. Sets
+# refused_skills to the Refused skills.
+update_stored() {
+  local source=$1 name from commit names=() commits=() current i
+  local up_to_date=() older=() published=()
+  shift
+  refused_skills=()
+  while IFS=$'\t' read -r name from commit; do
+    [ "$from" = "$source" ] || continue
+    [ $# -eq 0 ] || is_one_of "$name" "$@" || continue
+    names+=("$name") commits+=("$commit")
+  done < <(stored_skills)
+  if [ ${#names[@]} -eq 0 ]; then
+    info "the Skill store holds no skills from $source to Update"
+    return 0
+  elif ! is_github_repo "$source"; then
+    warn "$source isn't a GitHub owner/repo, so it can't be pinned to a commit, and its skills in the Skill store are left alone: $(list_of "${names[@]}")"
+    return 0
+  fi
+
+  current=$(default_branch_commit "$source") || exit
+  i=0
+  while [ "$i" -lt ${#names[@]} ]; do
+    if [ "${commits[$i]}" = "$current" ]; then
+      up_to_date+=("${names[$i]}")
+    else
+      older+=("${names[$i]}")
+    fi
+    i=$((i + 1))
+  done
+  [ ${#up_to_date[@]} -eq 0 ] || info "up to date with $source at $current: $(list_of "${up_to_date[@]}")"
+  [ ${#older[@]} -gt 0 ] || return 0
+
+  open_fetch "$source" "$current"
+  for name in "${older[@]}"; do
+    if fetch_folder "$name" >/dev/null; then
+      published+=("$name")
+    else
+      warn "$source no longer publishes $name, so the one in the Skill store is left alone"
+    fi
+  done
+  [ ${#published[@]} -eq 0 ] || evaluate_and_install "${published[@]}"
   close_fetch
 }
 
