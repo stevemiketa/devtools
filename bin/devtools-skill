@@ -3,9 +3,14 @@
 # Skill store only those that pass (see ADR-0002).
 #
 #   devtools-skill install SOURCE [--skill NAME]... [--yes]
+#   devtools-skill accept SOURCE --skill NAME --reason TEXT
 #
 # SOURCE is a GitHub owner/repo, and --skill, repeatable, chooses skills from
 # it. --yes installs missing Requirements without asking.
+#
+# accept Accepts, for TEXT, the findings in the skill NAME at SOURCE's
+# current commit, in a file in this clone's config/ to review and commit;
+# Evaluation then no longer counts them. It Installs nothing.
 #
 # Exits 0 when everything asked for passed or was already present, 1 on a
 # failure, and 3 when the run finished but at least one skill was Refused.
@@ -45,12 +50,14 @@ REQUIREMENTS=(
 )
 
 USAGE="usage: devtools-skill install SOURCE [--skill NAME]... [--yes]"
+ACCEPT_USAGE="usage: devtools-skill accept SOURCE --skill NAME --reason TEXT"
 
 # Each command is a function, COMMAND_command, that takes the command's
 # arguments.
 main() {
   case ${1:-} in
     install) shift && install_command "$@" ;;
+    accept) shift && accept_command "$@" ;;
     *) die "$USAGE" ;;
   esac
 }
@@ -81,6 +88,40 @@ install_command() {
   install_missing "$source" ${skills[@]+"${skills[@]}"}
   # The run finished, but not everything asked for was Installed.
   [ ${#refused_skills[@]} -eq 0 ] || exit 3
+}
+
+# accept_command SOURCE --skill NAME --reason TEXT
+accept_command() {
+  local source="" skill="" reason=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --skill | --reason)
+        case ${2:--} in -*) die "$ACCEPT_USAGE" ;; esac
+        if [ "$1" = --skill ]; then
+          [ -z "$skill" ] || die "$ACCEPT_USAGE"
+          skill=$2
+        else
+          [ -z "$reason" ] || die "$ACCEPT_USAGE"
+          reason=$2
+        fi
+        shift
+        ;;
+      -*) die "$ACCEPT_USAGE" ;;
+      *)
+        [ -z "$source" ] || die "$ACCEPT_USAGE"
+        source=$1
+        ;;
+    esac
+    shift
+  done
+  [ -n "$source" ] && [ -n "$skill" ] && [ -n "$reason" ] || die "$ACCEPT_USAGE"
+  ensure_github_repo "$source"
+
+  ensure_requirements --ask "${REQUIREMENTS[@]}"
+  # Fetched as for Evaluation, but nothing is Installed from it.
+  open_fetch "$source"
+  accept_findings "$skill" "$reason"
+  close_fetch
 }
 
 # ensure_github_repo SOURCE: stop the Tool, through die, unless SOURCE is a
