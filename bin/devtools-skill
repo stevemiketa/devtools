@@ -53,8 +53,8 @@ REQUIREMENTS=(
   "skillspector>=$SKILLSPECTOR_VERSION" # Evaluates skills
 )
 
-# Each command's usage line: install's, then update's, then accept's.
-USAGE="usage: devtools-skill install SOURCE [--skill NAME]... [--yes]"
+# Each command's usage line.
+INSTALL_USAGE="usage: devtools-skill install SOURCE [--skill NAME]... [--yes]"
 UPDATE_USAGE="usage: devtools-skill update [SOURCE] [--skill NAME]... [--yes]"
 ACCEPT_USAGE="usage: devtools-skill accept SOURCE --skill NAME --reason TEXT"
 
@@ -65,39 +65,46 @@ main() {
     install) shift && install_command "$@" ;;
     update) shift && update_command "$@" ;;
     accept) shift && accept_command "$@" ;;
-    *)
-      printf '%s: %s\n' "${0##*/}" "$USAGE" "${0##*/}" "$UPDATE_USAGE" >&2
-      die "$ACCEPT_USAGE"
-      ;;
+    *) die "$INSTALL_USAGE" "$UPDATE_USAGE" "$ACCEPT_USAGE" ;;
   esac
 }
 
 # install_command SOURCE [--skill NAME]... [--yes]
 install_command() {
   local source="" confirm=--ask skills=()
-  while [ $# -gt 0 ]; do
-    case $1 in
-      --yes) confirm=--yes ;;
-      --skill)
-        case ${2:--} in -*) die "$USAGE" ;; esac
-        skills+=("$2")
-        shift
-        ;;
-      -*) die "$USAGE" ;;
-      *)
-        [ -z "$source" ] || die "$USAGE"
-        source=$1
-        ;;
-    esac
-    shift
-  done
-  [ -n "$source" ] || die "$USAGE"
+  read_source_and_skills "$INSTALL_USAGE" "$@"
+  [ -n "$source" ] || die "$INSTALL_USAGE"
   ensure_github_repo "$source"
 
   ensure_requirements "$confirm" "${REQUIREMENTS[@]}"
   install_missing "$source" ${skills[@]+"${skills[@]}"}
   # The run finished, but not everything asked for was Installed.
   [ ${#refused_skills[@]} -eq 0 ] || exit 3
+}
+
+# read_source_and_skills USAGE [SOURCE] [--skill NAME]... [--yes]: read
+# install's or update's arguments into the caller's source, skills (each
+# NAME) and confirm (--yes, or else --ask), or stop with USAGE, the
+# command's usage line. The caller decides whether SOURCE is required.
+read_source_and_skills() {
+  local usage=$1
+  shift
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --yes) confirm=--yes ;;
+      --skill)
+        case ${2:--} in -*) die "$usage" ;; esac
+        skills+=("$2")
+        shift
+        ;;
+      -*) die "$usage" ;;
+      *)
+        [ -z "$source" ] || die "$usage"
+        source=$1
+        ;;
+    esac
+    shift
+  done
 }
 
 # accept_command SOURCE --skill NAME --reason TEXT
@@ -174,12 +181,12 @@ install_missing() {
   open_fetch "$source"
   if [ $# -gt 0 ]; then
     for name in "${missing[@]}"; do
-      fetch_folder "$name" >/dev/null || die "$source doesn't publish a skill named $name"
+      fetch_publishes "$name" || die "$source doesn't publish a skill named $name"
     done
   else
-    for name in ${fetch_names[@]+"${fetch_names[@]}"}; do
+    while IFS= read -r name; do
       is_line_of "$name" "$stored" || missing+=("$name")
-    done
+    done < <(fetch_skill_names)
   fi
   for name in ${missing[@]+"${missing[@]}"}; do
     if [ -e "$SKILL_STORE/$name" ] || [ -L "$SKILL_STORE/$name" ]; then
@@ -194,34 +201,15 @@ install_missing() {
 
 # update_command [SOURCE] [--skill NAME]... [--yes]
 update_command() {
-  local source="" confirm=--ask skills=() stored name sources=() refused=()
-  while [ $# -gt 0 ]; do
-    case $1 in
-      --yes) confirm=--yes ;;
-      --skill)
-        case ${2:--} in -*) die "$UPDATE_USAGE" ;; esac
-        skills+=("$2")
-        shift
-        ;;
-      -*) die "$UPDATE_USAGE" ;;
-      *)
-        [ -z "$source" ] || die "$UPDATE_USAGE"
-        source=$1
-        ;;
-    esac
-    shift
-  done
+  local source="" confirm=--ask skills=() from=() name sources=() refused=()
+  read_source_and_skills "$UPDATE_USAGE" "$@"
   [ -z "$source" ] || ensure_github_repo "$source"
 
   ensure_requirements "$confirm" "${REQUIREMENTS[@]}"
   # Updating never Installs a skill: that's what install is for.
-  if [ -n "$source" ]; then
-    stored=$(skills_in_store "$source")
-  else
-    stored=$(stored_skills | cut -f1)
-  fi
+  [ -z "$source" ] || from=(--from "$source")
   for name in ${skills[@]+"${skills[@]}"}; do
-    is_line_of "$name" "$stored" ||
+    [ -n "$(stored_skills ${from[@]+"${from[@]}"} "$name")" ] ||
       die "$name isn't in the Skill store${source:+ from $source}, so it can't be Updated; Install it with devtools-skill install ${source:-SOURCE} --skill $name"
   done
 
@@ -241,16 +229,6 @@ update_command() {
   [ ${#refused[@]} -eq 0 ] || exit 3
 }
 
-# stored_sources [NAME...]: print, once each and in order, the source of
-# each skill in the Skill store, or of the skills NAME... in it.
-stored_sources() {
-  local name source _
-  stored_skills | while IFS=$'\t' read -r name source _; do
-    [ $# -eq 0 ] || is_one_of "$name" "$@" || continue
-    printf '%s\n' "$source"
-  done | LC_ALL=C sort -u
-}
-
 # update_stored SOURCE [NAME...]: Update each skill in the Skill store from
 # the source SOURCE, or the skills NAME... among them, to SOURCE's default
 # branch's commit: Evaluate those Installed at another commit, from one
@@ -261,15 +239,13 @@ stored_sources() {
 # version, files and lock entry, as installSkills is never given it. Sets
 # refused_skills to the Refused skills.
 update_stored() {
-  local source=$1 name from commit names=() commits=() current i
+  local source=$1 name commit names=() commits=() current i
   local up_to_date=() older=() published=()
   shift
   refused_skills=()
-  while IFS=$'\t' read -r name from commit; do
-    [ "$from" = "$source" ] || continue
-    [ $# -eq 0 ] || is_one_of "$name" "$@" || continue
+  while IFS=$'\t' read -r name _ commit; do
     names+=("$name") commits+=("$commit")
-  done < <(stored_skills)
+  done < <(stored_skills --from "$source" "$@")
   if [ ${#names[@]} -eq 0 ]; then
     info "the Skill store holds no skills from $source to Update"
     return 0
@@ -293,7 +269,7 @@ update_stored() {
 
   open_fetch "$source" "$current"
   for name in "${older[@]}"; do
-    if fetch_folder "$name" >/dev/null; then
+    if fetch_publishes "$name"; then
       published+=("$name")
     else
       warn "$source no longer publishes $name, so the one in the Skill store is left alone"

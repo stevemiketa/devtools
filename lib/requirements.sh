@@ -179,6 +179,11 @@ install_uv() {
 # "skillspector>=$SKILLSPECTOR_VERSION".
 SKILLSPECTOR_VERSION=2.13.8
 
+# The command that installs it, at that version, as a uv tool with a
+# prebuilt Python: what install_skillspector runs, and what the message that
+# stops for a too-old one names.
+SKILLSPECTOR_INSTALL=(uv tool install --python 3.13 "skillspector==$SKILLSPECTOR_VERSION")
+
 # SkillSpector comes from uv, not Homebrew: Homebrew has no prebuilt
 # skillspector for Intel Macs, where it compiles it from source for hours.
 requirement_skillspector() {
@@ -187,14 +192,13 @@ requirement_skillspector() {
   req_version='^SkillSpector v([0-9]+(\.[0-9]+)*)'
   req_install=install_skillspector
   req_needs=uv
-  req_upgrade="uv tool install --python 3.13 skillspector==$SKILLSPECTOR_VERSION"
+  req_upgrade="${SKILLSPECTOR_INSTALL[*]}"
 }
 
-# install_skillspector: install SkillSpector at its one version as a uv tool,
-# with a prebuilt Python, then put skillspector on this run's PATH.
+# install_skillspector: install SkillSpector with SKILLSPECTOR_INSTALL, then
+# put skillspector on this run's PATH.
 install_skillspector() {
-  uv tool install --python 3.13 "skillspector==$SKILLSPECTOR_VERSION" ||
-    die "uv tool install --python 3.13 skillspector==$SKILLSPECTOR_VERSION failed"
+  "${SKILLSPECTOR_INSTALL[@]}" || die "${SKILLSPECTOR_INSTALL[*]} failed"
   # uv puts the commands of the tools it installs in ~/.local/bin.
   PATH=$HOME/.local/bin:$PATH
 }
@@ -230,10 +234,10 @@ requirement_bats_core() {
 # when a too-old Requirement wasn't installed by Homebrew.
 ensure_requirements() {
   local confirm=$1 requirement planned missing="" too_old="" action formula
-  local declared=" " needed="" first first_missing=""
+  local declared=" " needed="" brought_in brought_in_missing=""
   shift
   ensure_supported_platform
-  planned=() first=()
+  planned=() brought_in=()
   for requirement in "$@"; do
     check_requirement "$requirement"
     declared="$declared$req_name "
@@ -260,12 +264,12 @@ ensure_requirements() {
     check_requirement "$requirement"
     [ "$req_state" = missing ] || continue
     [ -z "$req_installable" ] || "$req_installable"
-    first+=("$requirement")
-    first_missing="$first_missing$(describe_requirement), "
+    brought_in+=("$requirement")
+    brought_in_missing="$brought_in_missing$(describe_requirement), "
   done
-  if [ ${#first[@]} -gt 0 ]; then
-    planned=("${first[@]}" "${planned[@]}")
-    missing=$first_missing$missing
+  if [ ${#brought_in[@]} -gt 0 ]; then
+    planned=("${brought_in[@]}" "${planned[@]}")
+    missing=$brought_in_missing$missing
   fi
 
   [ -z "$missing" ] || info "missing Requirements to install: $missing"

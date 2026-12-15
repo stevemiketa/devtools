@@ -4,11 +4,6 @@
 # enter the store only through devtools-skill, which Evaluates them first
 # (see lib/evaluation.sh and ADR-0002).
 
-# The skills package, pinned so that its API, lock and folder layout can't
-# change underneath devtools. lib/evaluation.sh installs it at this version.
-# shellcheck disable=SC2034 # used by lib/evaluation.sh
-SKILLS_CLI=skills@1.10.1
-
 # The Skill store. Installing globally for codex alone writes here and
 # nowhere else.
 SKILL_STORE=$HOME/.agents/skills
@@ -110,51 +105,48 @@ is_store_link() {
 # skills_in_store SOURCE...: print, one per line, each skill in the Skill
 # store that the skills CLI's global lock records as Installed from one of the
 # sources SOURCE.
+skills_in_store() {
+  local name source _
+  stored_skills | while IFS=$'\t' read -r name source _; do
+    is_one_of "$source" "$@" || continue
+    printf '%s\n' "$name"
+  done
+}
+
+# stored_sources [NAME...]: print, once each and in order, the source of
+# each skill in the Skill store, or of the skills NAME... in it.
+stored_sources() {
+  stored_skills "$@" | cut -f2 | LC_ALL=C sort -u
+}
+
+# stored_skills [--from SOURCE] [NAME...]: print, one per line, each skill in
+# the Skill store that the skills CLI's global lock records with a source, as
+# NAME SOURCE COMMIT, separated by tabs: the source it was Installed from, as
+# the lock spells it, and the commit it was Installed at, or - when the lock
+# has none. With --from SOURCE, only the skills from SOURCE; with NAME...,
+# only the skills named. This is the one reader of the lock.
 #
-# The CLI writes its lock with JSON.stringify(lock, null, 2), so each skill's
-# entry is a line of its own at a fixed indent, with its fields one per line
-# beneath it:
+# The CLI writes its lock with JSON.stringify, every object's keys sorted and
+# indented by two spaces, so each skill's entry is a line of its own at a
+# fixed indent, with its fields one per line beneath it:
 #
 #   {
 #     "skills": {
 #       "tdd": {
+#         "commit": "665a2d04a818b88e57e5f535f958794134857c25",
+#         ...
 #         "source": "mattpocock/skills",
-skills_in_store() {
-  local lock line name="" in_skills=""
-  local skills_start='^  "skills": \{$' entry='^    "([a-z0-9._-]+)": \{$'
-  local source_field='^      "source": "([^"]*)",?$'
-  # Where the CLI keeps its global lock.
-  if [ -n "${XDG_STATE_HOME:-}" ]; then
-    lock=$XDG_STATE_HOME/skills/.skill-lock.json
-  else
-    lock=$HOME/.agents/.skill-lock.json
-  fi
-  [ -f "$lock" ] || return 0
-  while IFS= read -r line; do
-    if [ -z "$in_skills" ]; then
-      [[ $line =~ $skills_start ]] && in_skills=1
-      continue
-    fi
-    case $line in "  }"*) break ;; esac
-    if [[ $line =~ $entry ]]; then
-      name=${BASH_REMATCH[1]}
-    elif [[ $line =~ $source_field ]] &&[ -n "$name" ] && [ -d "$SKILL_STORE/$name" ] &&
-      is_one_of "${BASH_REMATCH[1]}" "$@"; then
-      printf '%s\n' "$name"
-    fi
-  done <"$lock"
-}
-
-# stored_skills: print, one per line, each skill in the Skill store that the
-# skills CLI's global lock records with a source, as NAME SOURCE COMMIT,
-# separated by tabs: the source it was Installed from, as the lock
-# spells it, and the commit it was Installed at, or - when the lock has none.
-# Reads the lock as skills_in_store does, but takes an entry's fields in any
-# order.
+#         ...
+#       },
 stored_skills() {
-  local lock line name="" source="" commit="" in_skills=""
+  local from="" lock line name="" source="" commit="" in_skills=""
   local skills_start='^  "skills": \{$' entry='^    "([a-z0-9._-]+)": \{$' entry_end='^    \},?$'
   local field='^      "(source|commit)": "([^"]*)",?$'
+  if [ "${1:-}" = --from ]; then
+    from=$2
+    shift 2
+  fi
+  # Where the CLI keeps its global lock.
   if [ -n "${XDG_STATE_HOME:-}" ]; then
     lock=$XDG_STATE_HOME/skills/.skill-lock.json
   else
@@ -175,7 +167,9 @@ stored_skills() {
         commit) commit=${BASH_REMATCH[2]} ;;
       esac
     elif [[ $line =~ $entry_end ]] && [ -n "$name" ]; then
-      if [ -n "$source" ] && [ -d "$SKILL_STORE/$name" ]; then
+      if [ -n "$source" ] && [ -d "$SKILL_STORE/$name" ] &&
+        { [ -z "$from" ] || [ "$source" = "$from" ]; } &&
+        { [ $# -eq 0 ] || is_one_of "$name" "$@"; }; then
         printf '%s\t%s\t%s\n' "$name" "$source" "${commit:--}"
       fi
       name=""

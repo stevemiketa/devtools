@@ -344,9 +344,9 @@ CI ([`.github/workflows/check.yml`](.github/workflows/check.yml)) runs `make che
 | `bin/devtools-bootstrap` | the Bootstrap, and the Skill sources |
 | `bin/devtools-skill` | `install`, `update` and `accept`: the one way skills enter the Skill store |
 | `lib/requirements.sh` | one definition per Requirement, the pinned SkillSpector version, and `ensure_requirements` |
-| `lib/evaluation.sh` | Evaluation: the one pinned fetch, SkillSpector's scan and the pass rule, Accepted findings, and Installing from the fetch |
+| `lib/evaluation.sh` | Evaluation: the pinned `skills` package, the one pinned fetch, SkillSpector's scan and the pass rule, Accepted findings, and Installing from the fetch |
 | `lib/evaluation.mjs` | the Node helper that drives the `skills` package's JS API and reads SkillSpector's JSON reports for `lib/evaluation.sh` |
-| `lib/skills.sh` | the Skill store: reading the `skills` CLI's global lock, Linking, removing links, and the pinned `skills` version |
+| `lib/skills.sh` | the Skill store: reading the `skills` CLI's global lock, Linking, and removing links |
 | `lib/messages.sh` | the `info`, `warn` and `die` messages every Tool prints, and its `continue? [y/N]` question (`ask`) |
 | `lib/files.sh` | checking for a whole line in a text file, and adding one at the end |
 | `lib/platform.sh` | telling the supported platforms apart: macOS, Linux with `apt-get`, Linux with `dnf` |
