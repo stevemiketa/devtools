@@ -318,3 +318,64 @@ setup() { setup_sandbox; }
   [ "$output" = "Error: Skill has 5001 files, more than the limit of 5000" ]
   [ ! -e zoom-out.json ]
 }
+
+@test "a fake SkillSpector writes a baseline of every finding a scan reports, in SkillSpector's YAML, and scans with a --baseline like the real one" {
+  fake skillspector "$(skillspector_script 2.13.8)"
+  mkdir -p skills/tdd skills/wizard skills/zoom-out baselines
+  # findings_in FILE: print the score, recommendation and rule ids of a report.
+  findings_in() {
+    "$REAL_NODE" -e '
+      const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+      console.log(r.risk_assessment.score, r.risk_assessment.recommendation, r.issues.map((i) => i.id).join(","));' "$1"
+  }
+
+  skillspector_reports tdd 62 complete 'SC2 HIGH scripts/run.sh:3 git reset --hard' 'DE1 LOW SKILL.md:9 settings'
+  run -0 skillspector baseline skills/tdd --no-llm --reason "Blocks git reset --hard, as it should" -o baselines/tdd.yaml
+  [ "$output" = "Wrote baseline with 2 suppressed finding(s) to: baselines/tdd.yaml" ]
+  [[ "$(cat baselines/tdd.yaml)" =~ ^"# SkillSpector baseline — findings listed here are suppressed on future scans.
+# Edit 'reason' fields and add glob 'rules' as needed. See docs/SUPPRESSION.md.
+version: 2
+scanner_version: 2.13.8
+rules: []
+fingerprints:
+- hash: sha256:"[0-9a-f]{64}"
+  rule_id: SC2
+  file: scripts/run.sh
+  reason: Blocks git reset --hard, as it should
+- hash: sha256:"[0-9a-f]{64}"
+  rule_id: DE1
+  file: SKILL.md
+  reason: Blocks git reset --hard, as it should"$ ]]
+
+  # With a baseline, a scan reports what's scripted for that.
+  skillspector_reports_with_baseline tdd 0 complete
+  run -0 skillspector scan skills/tdd --no-llm --baseline baselines/tdd.yaml --format json --output tdd.json
+  [ "$(findings_in tdd.json)" = "0 SAFE " ]
+
+  # An incomplete scan still makes a baseline, with a warning. Without a
+  # report scripted for a scan with a baseline, the baseline suppresses
+  # nothing.
+  skillspector_reports wizard 5 partial 'DE1 LOW SKILL.md:2 .env'
+  run -0 skillspector baseline skills/wizard --no-llm -o baselines/wizard.yaml
+  has_line "Warning: Scan analysis is incomplete; the baseline accepts only observed findings and coverage gaps remain."
+  has_line "Wrote baseline with 1 suppressed finding(s) to: baselines/wizard.yaml"
+  grep -qx '  reason: Accepted finding (auto-generated baseline)' baselines/wizard.yaml
+  run -0 skillspector scan skills/wizard --no-llm --baseline baselines/wizard.yaml --format json --output wizard.json
+  [ "$(findings_in wizard.json)" = "5 CAUTION DE1" ]
+
+  run -0 skillspector baseline skills/zoom-out --no-llm --reason Harmless -o baselines/zoom-out.yaml
+  [ "$output" = "Wrote baseline with 0 suppressed finding(s) to: baselines/zoom-out.yaml" ]
+  [ "$(tail -1 baselines/zoom-out.yaml)" = "fingerprints: []" ]
+
+  run -2 skillspector scan skills/tdd --no-llm --baseline baselines/none.yaml --format json --output tdd.json
+  [ "$output" = "Error: Baseline file not found: baselines/none.yaml" ]
+
+  skillspector_reports zoom-out 0 failed
+  rm baselines/zoom-out.yaml
+  run -2 skillspector baseline skills/zoom-out --no-llm -o baselines/zoom-out.yaml
+  [ "$output" = "Error: Cannot generate baseline because scan execution failed. Run 'skillspector scan' to inspect analysis completeness, resolve the failures, and retry." ]
+  [ ! -e baselines/zoom-out.yaml ]
+
+  run -2 skillspector baseline skills/tdd --no-llm --reason " " -o baselines/tdd.yaml
+  [ "$output" = "Error: baseline fingerprint reason must be non-empty" ]
+}

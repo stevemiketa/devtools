@@ -404,9 +404,10 @@ EOF
 #
 # The real lib/evaluation.mjs runs, under the real Node, against a fake
 # skills package (test/fakes/skills) that fetches from the fake GitHub (see
-# `publishes`). SkillSpector's reports are scripted per skill (see
-# skillspector_reports, skillspector_fails and while_scanning), and a skill
-# with none scripted gets a clean one.
+# `publishes`). SkillSpector's reports are scripted per skill, with and
+# without a baseline of Accepted findings (see skillspector_reports,
+# skillspector_reports_with_baseline, skillspector_fails and
+# while_scanning), and a skill with none scripted gets a clean one.
 
 # git_script: the script for a fake git 2.54.0. `git ls-remote URL HEAD`
 # answers from the fake GitHub, as the real one answers from GitHub on a
@@ -565,34 +566,47 @@ skillspector_on_pypi() {
 
 # skillspector_script VERSION: the script for a fake SkillSpector at
 # VERSION. Its --version prints what the real one's does. Like
-# `skillspector scan FOLDER --no-llm --format json --output FILE`, it writes
-# its JSON report on the skill in FOLDER to FILE, prints where, and exits 1
-# when the risk score is above 50, 2 when the scan failed, and 0 otherwise.
-# The report is the one scripted for the skill (see skillspector_reports),
-# or else a clean one. It fails as the real one does when FOLDER or FILE's
-# folder is missing.
+# `skillspector scan FOLDER --no-llm [--baseline BASELINE] --format json
+# --output FILE`, it writes its JSON report on the skill in FOLDER to FILE,
+# prints where, and exits 1 when the risk score is above 50, 2 when the scan
+# failed, and 0 otherwise. The report is the one scripted for the skill (see
+# skillspector_reports), or else a clean one; with a BASELINE, the one
+# scripted for a scan with a baseline, if any (see
+# skillspector_reports_with_baseline). It fails as the real one does when
+# FOLDER, BASELINE or FILE's folder is missing.
+#
+# Like `skillspector baseline FOLDER --no-llm [--reason TEXT] -o FILE`, it
+# writes a baseline to FILE, in SkillSpector's YAML, that Accepts each
+# finding of the report a scan would write, with the reason TEXT, and prints
+# where and how many. It fails as the real one does when the scan would, and
+# warns when the analysis is incomplete.
 skillspector_script() {
-  printf 'version=%q\nscripted=%q\n' "$1" "$BATS_TEST_TMPDIR/skillspector"
+  printf 'version=%q\nscripted=%q\nnode=%q\n' "$1" "$BATS_TEST_TMPDIR/skillspector" "$REAL_NODE"
   printf 'clean=%q\n' "$(skillspector_report 0 complete)"
   cat <<'EOF'
 case $1 in
   --version) echo "SkillSpector v$version" && exit ;;
-  scan) shift ;;
-  *) echo "fake skillspector: only --version and scan are faked" >&2 && exit 1 ;;
+  scan | baseline) command=$1 && shift ;;
+  *) echo "fake skillspector: only --version, scan and baseline are faked" >&2 && exit 1 ;;
 esac
-folder="" output="" format=terminal llm=1
+folder="" output="" format="" llm=1 baseline="" reason="Accepted finding (auto-generated baseline)" reasoned=""
 while [ $# -gt 0 ]; do
   case $1 in
     --no-llm) llm="" ;;
     --format | -f) format=$2 && shift ;;
     --output | -o) output=$2 && shift ;;
+    --baseline | -b) baseline=$2 && shift ;;
+    --reason) reason=$2 reasoned=1 && shift ;;
     -*) echo "fake skillspector: unexpected option $1" >&2 && exit 1 ;;
     *) folder=$1 ;;
   esac
   shift
 done
-if [ -n "$llm" ] || [ "$format" != json ] || [ -z "$output" ]; then
-  echo "fake skillspector: only scan FOLDER --no-llm --format json --output FILE is faked" >&2
+if [ "$command" = scan ] && { [ -n "$llm" ] || [ "$format" != json ] || [ -z "$output" ] || [ -n "$reasoned" ]; }; then
+  echo "fake skillspector: only scan FOLDER --no-llm [--baseline FILE] --format json --output FILE is faked" >&2
+  exit 1
+elif [ "$command" = baseline ] && { [ -n "$llm" ] || [ -n "$format$baseline" ] || [ -z "$output" ]; }; then
+  echo "fake skillspector: only baseline FOLDER --no-llm [--reason TEXT] -o FILE is faked" >&2
   exit 1
 elif [ ! -d "$folder" ]; then
   echo "Error: Input path does not exist: $folder" >&2
@@ -608,19 +622,77 @@ if [ ! -d "${parent:-/}" ]; then
 fi
 skill=${folder%/}
 skill=$scripted/${skill##*/}
+report=$skill
+if [ -n "$baseline" ]; then
+  if [ ! -e "$baseline" ]; then
+    echo "Error: Baseline file not found: $baseline" >&2
+    exit 2
+  fi
+  [ ! -f "$skill.baseline.json" ] || report=$skill.baseline
+fi
 [ ! -f "$skill.during" ] || . "$skill.during"
 if [ -f "$skill.error" ]; then
   cat "$skill.error" >&2
   exit 2
 fi
-if [ -f "$skill.json" ]; then
-  cp "$skill.json" "$output"
+if [ "$command" = baseline ]; then
+  if [ -f "$skill.json" ]; then cat "$skill.json"; else printf '%s\n' "$clean"; fi |
+    "$node" -e '
+      const fs = require("fs");
+      const { createHash } = require("crypto");
+      const [version, reason, output] = process.argv.slice(1);
+      const report = JSON.parse(fs.readFileSync(0, "utf8"));
+      const completeness = report.analysis_completeness;
+      if (!reason.trim()) {
+        console.error("Error: baseline fingerprint reason must be non-empty");
+        process.exit(2);
+      }
+      if (report.execution_successful === false || completeness.status === "failed") {
+        console.error("Error: Cannot generate baseline because scan execution failed. Run \x27skillspector scan\x27 to inspect analysis completeness, resolve the failures, and retry.");
+        process.exit(2);
+      }
+      if (!completeness.is_complete) {
+        console.error("Warning: Scan analysis is incomplete; the baseline accepts only observed findings and coverage gaps remain.");
+      }
+      // As yaml.safe_dump writes a string, roughly: anything but printable
+      // ASCII in double quotes; in single quotes what would read as another
+      // type or as YAML syntax; else plain.
+      const scalar = (s) =>
+        !/^[\x20-\x7e]*$/.test(s)
+          ? JSON.stringify(s)
+          : s === "" || /^[\s?:,\[\]{}#&*!|>\x27"%@`]|^- |\s$|: |:$| #/.test(s) ||
+              /^(true|false|yes|no|on|off|y|n|null|~|[-+]?[0-9][0-9_.:eE+-]*)$/i.test(s)
+            ? `\x27${s.replaceAll("\x27", "\x27\x27")}\x27`
+            : s;
+      const hashes = new Set();
+      let fingerprints = "";
+      for (const issue of report.issues) {
+        const { file, start_line: line } = issue.location;
+        const hash = createHash("sha256").update(JSON.stringify([version, file, issue.id, line, issue.finding])).digest("hex");
+        if (hashes.has(hash)) continue;
+        hashes.add(hash);
+        fingerprints += `- hash: sha256:${hash}\n  rule_id: ${scalar(issue.id)}\n  file: ${scalar(file)}\n  reason: ${scalar(reason.trim())}\n`;
+      }
+      fs.writeFileSync(
+        output,
+        "# SkillSpector baseline — findings listed here are suppressed on future scans.\n" +
+          "# Edit \x27reason\x27 fields and add glob \x27rules\x27 as needed. See docs/SUPPRESSION.md.\n" +
+          `version: 2\nscanner_version: ${version}\nrules: []\n` +
+          (fingerprints ? `fingerprints:\n${fingerprints}` : "fingerprints: []\n"),
+        { mode: 0o600 },
+      );
+      console.log(`Wrote baseline with ${report.issues.length} suppressed finding(s) to: ${output}`);
+    ' "$version" "$reason" "$output"
+  exit
+fi
+if [ -f "$report.json" ]; then
+  cp "$report.json" "$output"
 else
   printf '%s\n' "$clean" >"$output"
 fi
 chmod 600 "$output"
 echo "Report saved to: $output"
-[ ! -f "$skill.status" ] || exit "$(cat "$skill.status")"
+[ ! -f "$report.status" ] || exit "$(cat "$report.status")"
 EOF
 }
 
@@ -644,6 +716,13 @@ skillspector_reports() {
     status=1
   fi
   echo "$status" >"$scripted/$1.status"
+}
+
+# skillspector_reports_with_baseline NAME SCORE STATUS [FINDING...]: like
+# skillspector_reports, but for a scan of the skill NAME with a --baseline:
+# what it reports once the baseline's findings are suppressed.
+skillspector_reports_with_baseline() {
+  skillspector_reports "$1.baseline" "${@:2}"
 }
 
 # skillspector_fails NAME MESSAGE: SkillSpector can't scan the skill NAME: it

@@ -24,6 +24,9 @@
 #   fetch_folder NAME             print the folder of the skill NAME in the fetch
 #   evaluate NAME                 Evaluate it; sets verdict to passed or Refused
 #   install_from_fetch NAME...    Install those, at most once per fetch
+#   accept_findings NAME REASON   Accept the findings in the skill NAME, in its
+#                                 baseline_file, which evaluate then passes
+#                                 to SkillSpector
 #
 # Every function stops the Tool, through die, on anything that isn't a
 # verdict: a fetch, scan or Install that failed, or a report it can't read.
@@ -45,6 +48,12 @@ SKILLS_PACKAGE=$HOME/.local/share/devtools
 
 # The Node helper, next to this file.
 EVALUATION_HELPER=${BASH_SOURCE[0]%/*}/evaluation.mjs
+
+# Where the Accepted findings are, committed to devtools: one SkillSpector
+# baseline per skill, at OWNER/REPO/NAME.yaml (see baseline_file). Per skill,
+# because a baseline's entries don't record which skill they're from, so a
+# shared one couldn't Accept one skill's findings again or drop them.
+SKILLSPECTOR_BASELINES=$(cd "${BASH_SOURCE[0]%/*}/.." && pwd -P)/config/skillspector-baselines
 
 # How many of a Refused skill's findings are printed, most severe first.
 TOP_FINDINGS=5
@@ -201,9 +210,10 @@ evaluate_and_install() {
 #
 # The pass rule (spec #13): the analysis is complete, SkillSpector
 # recommends the skill as SAFE, and no HIGH or CRITICAL finding remains. So a
-# serious finding is never averaged away by the score.
+# serious finding is never averaged away by the score. The skill's Accepted
+# findings, if it has a baseline_file, don't count toward any of these.
 evaluate() {
-  local name=$1 path folder links link report status summary kind a b c d e
+  local name=$1 path folder links link baseline report status summary kind a b c d e
   local complete="" analysis="" score="" recommendation="" highest="" findings=() i
   # How SkillSpector scans, both here and in the command that reproduces it:
   # static analysis only, which is free and repeatable.
@@ -227,6 +237,10 @@ evaluate() {
       printf '  %s\n' "${link#./}" >&2
     done <<<"$links"
     return 0
+  fi
+  # The skill's Accepted findings don't count.
+  if baseline=$(baseline_file "$name") && [ -e "$baseline" ]; then
+    options+=(--baseline "$baseline")
   fi
   # Outside the skill's folder, which SkillSpector would scan too.
   fetch_scans=$((fetch_scans + 1))
@@ -280,6 +294,49 @@ reproduce_command() {
     printf -v command '%s %q' "$command" "$option"
   done
   printf '%s\n' "$command"
+}
+
+# baseline_file NAME: print the file of the Accepted findings of the skill
+# NAME from the open fetch's source, whether or not there is one. Fails for
+# a NAME that can't be a file's name.
+baseline_file() {
+  case $1 in
+    */* | . | ..) return 1 ;;
+  esac
+  printf '%s\n' "$SKILLSPECTOR_BASELINES/$fetch_source/$1.yaml"
+}
+
+# accept_findings NAME REASON: Accept, for REASON, every finding SkillSpector
+# makes in the skill NAME in the open fetch, by writing them to its
+# baseline_file, replacing any there. Prints them, and the file to commit.
+# SkillSpector fingerprints each one, so it's Accepted only in this exact
+# version of the skill, and by this version of SkillSpector.
+accept_findings() {
+  local name=$1 reason=$2 folder file line rule="" findings=()
+  folder=$(fetch_folder "$name") || die "$fetch_source doesn't publish a skill named $name"
+  file=$(baseline_file "$name") || die "can't Accept the findings in a skill named $name"
+  info "Accepting the findings in $name from $fetch_source at $fetch_commit"
+  mkdir -p "${file%/*}" || die "couldn't make the folder for $file"
+  skillspector baseline "$folder" --no-llm --reason "$reason" -o "$file" >/dev/null 7>&- 8<&- ||
+    die "SkillSpector couldn't Accept the findings in $name"
+
+  # SkillSpector doesn't print them, so they're read back from its YAML: an
+  # entry per finding, each a hash, then its rule_id and file.
+  while IFS= read -r line; do
+    case $line in
+      '- hash: '*) rule="" ;;
+      '  rule_id: '*) rule=${line#*: } ;;
+      '  file: '*) findings+=("$rule ${line#*: }") ;;
+    esac
+  done <"$file"
+  case ${#findings[@]} in
+    1) info "Accepted 1 finding in $name:" ;;
+    *) info "Accepted ${#findings[@]} findings in $name:" ;;
+  esac
+  for line in ${findings[@]+"${findings[@]}"}; do
+    printf '  %s\n' "$line"
+  done
+  info "wrote $file: review it, then commit it to devtools"
 }
 
 # install_from_fetch NAME...: Install the skills NAME... from the open fetch,
