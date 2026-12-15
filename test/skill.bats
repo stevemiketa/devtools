@@ -115,6 +115,29 @@ scanned() {
   [ "$(calls uv)" = "uv --version" ]
 }
 
+@test "Node counts as present with npm, which installs the skills package, even without npx; a Node without npm, such as Debian's nodejs, counts as missing" {
+  fake_homebrew
+  has_git
+  formula node 26.4.0 node "$(node_script)"
+  formula node 26.4.0 npm "$(npm_script)"
+  has_uv
+  has_skillspector
+  # So that nothing is left to Install once the Requirements are.
+  in_store mattpocock/skills tdd
+
+  run -0 skill install mattpocock/skills --skill tdd </dev/null
+
+  [ "$output" = "" ]
+
+  rm "$BREW_PREFIX/bin/npm"
+  run -1 skill install mattpocock/skills --skill tdd <<<n
+
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: missing Requirements to install: Node 22.20 or later" \
+    "devtools-skill: continue? [y/N] n" \
+    "devtools-skill: stopped without installing anything")" ]
+}
+
 @test "a SOURCE that isn't a GitHub owner/repo, such as a local path, a URL or owner/repo@ref, stops with a clear message, before checking any Requirement" {
   skill_requirements_present
   mkdir -p my/skills

@@ -9,9 +9,9 @@ setup() {
   # Lint and the tests start missing, even where the system has its own
   # copy, such as shellcheck on GitHub's Ubuntu runner. Node starts present,
   # as on GitHub's runners, unless a test says otherwise.
-  hide shellcheck bats node npx
+  hide shellcheck bats node npx npm
   fake node "$NODE"
-  fake npx "$NPX"
+  fake npm "$NPM"
   # Run as on a developer's machine, even when CI runs the tests.
   unset CI
 }
@@ -25,14 +25,14 @@ check() {
 SHELLCHECK='case $1 in --version) printf "%s\n" "ShellCheck - shell script analysis tool" "version: 0.11.0" "license: GNU General Public License, version 3" "website: https://www.shellcheck.net" ;; esac'
 BATS='case $1 in --version) echo "Bats 1.13.0" ;; esac'
 NODE='case $1 in --version) echo v26.4.0 ;; esac'
-NPX='case $1 in --version) echo 11.6.2 ;; esac'
+NPM='case $1 in --version) echo 11.6.2 ;; esac'
 
 # Bottles of shellcheck, bats-core and Node for the fake Homebrew to install.
 shellcheck_bottle() { bottle shellcheck 0.11.0 shellcheck "$SHELLCHECK"; }
 bats_bottle() { bottle bats-core 1.13.0 bats "$BATS"; }
 node_bottle() {
   bottle node 26.4.0 node "$NODE"
-  bottle node 26.4.0 npx "$NPX"
+  bottle node 26.4.0 npm "$NPM"
 }
 
 # work NAME: print each recorded call of the fake NAME that did some work,
@@ -61,7 +61,7 @@ work() {
 }
 
 @test "with Node missing too, check installs it through Homebrew, as the tests run Node scripts" {
-  rm "$FAKES/node" "$FAKES/npx"
+  rm "$FAKES/node" "$FAKES/npm"
   fake_homebrew
   shellcheck_bottle
   bats_bottle

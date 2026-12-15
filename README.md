@@ -84,7 +84,7 @@ After checking `TARGET`, the Bootstrap runs these steps in order.
 |---|---|---|---|
 | Homebrew | any | its official installer | installs the other Requirements |
 | git | any | `brew install git` | the Target repo; Homebrew; `devtools-skill` pins sources to a commit |
-| Node, with `npx` | 22.20 or later | `brew install node` | runs the `skills` package; 22.20 is its minimum |
+| Node, with `npm` | 22.20 or later | `brew install node` | runs the `skills` package, which `npm` installs; 22.20 is its minimum |
 | uv | any | its official installer, `https://astral.sh/uv/install.sh`, with `UV_INSTALL_DIR=~/.local/bin` and `UV_NO_MODIFY_PATH=1` | installs SkillSpector |
 | SkillSpector | 2.13.8 or later | `uv tool install --python 3.13 skillspector==2.13.8` | `devtools-skill` Evaluates skills with it |
 | gh | any | `brew install gh` | Matt Pocock's skills use it for GitHub issues |
@@ -320,7 +320,7 @@ Which source a skill came from, and the commit it was Installed at, are read fro
 ./check --yes    # install missing Requirements without asking
 ```
 
-`./check` ensures its own Requirements, shellcheck 0.11 or later, bats-core 1.5 or later and Node 20 or later, with the same single confirmation as `devtools-bootstrap`, and doesn't ask when `CI` is set. They're installed through Homebrew, so when one is missing, Homebrew is ensured too, first. With all three present, `./check` doesn't need Homebrew at all. Then it lints the scripts and tests with shellcheck and runs the tests with `bats test`.
+`./check` ensures its own Requirements, shellcheck 0.11 or later, bats-core 1.5 or later and Node 20 or later, with `npm`, with the same single confirmation as `devtools-bootstrap`, and doesn't ask when `CI` is set. They're installed through Homebrew, so when one is missing, Homebrew is ensured too, first. With all three present, `./check` doesn't need Homebrew at all. Then it lints the scripts and tests with shellcheck and runs the tests with `bats test`.
 
 The tests run the real entry points (`./install`, `./check`, `bin/devtools-bootstrap` and `bin/devtools-skill`) the way a user would, and never touch your machine. `HOME` and `TMPDIR` are temporary folders, Target repos are temporary git repos, and external commands such as `brew`, `git`, `node`, `npm`, `uv`, `skillspector`, `claude`, `curl`, `sudo` and `uname` are fakes on a temporary `PATH`. `test/helpers.bash` is the harness. The zsh startup test is skipped when zsh isn't installed.
 

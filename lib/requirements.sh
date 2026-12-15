@@ -130,9 +130,11 @@ requirement_git() {
   req_formula=git
 }
 
+# Node, with npm, which installs the skills package (see lib/evaluation.sh).
+# A Node without npm, such as Debian's nodejs package, counts as missing.
 requirement_node() {
   req_label=Node
-  req_commands='node npx'
+  req_commands='node npm'
   req_version='^v([0-9]+(\.[0-9]+)*)'
   req_formula=node
 }

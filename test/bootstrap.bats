@@ -707,6 +707,7 @@ requirements_present() {
   has_claude
   formula node@22 22.10.0 node 'echo v22.10.0'
   formula node@22 22.10.0 npx 'echo 10.9.3'
+  formula node@22 22.10.0 npm 'echo 10.9.3'
   bottle node@22 22.21.0 node "$(node_script 22.21.0)"
   bottle node@22 22.21.0 npx 'echo 10.9.4'
   bottle node@22 22.21.0 npm "$(npm_script)"
@@ -731,8 +732,10 @@ requirements_present() {
   has_claude
   formula node@20 20.11.0 node 'echo v20.11.0'
   formula node@20 20.11.0 npx 'echo 10.2.4'
+  formula node@20 20.11.0 npm 'echo 10.2.4'
   bottle node@20 20.19.5 node 'echo v20.19.5'
   bottle node@20 20.19.5 npx 'echo 10.8.2'
+  bottle node@20 20.19.5 npm 'echo 10.8.2'
   has_uv
   has_skillspector
   git_repo repo
@@ -751,6 +754,7 @@ requirements_present() {
   fake git 'echo "git version 2.54.0"'
   fake node 'echo v26.4.0'
   fake npx 'echo 11.17.0'
+  fake npm 'echo 11.17.0'
   has_claude
   has_uv
   has_skillspector
@@ -789,6 +793,7 @@ requirements_present() {
   has_claude
   fake_in "$BREW_PREFIX/bin" node 'echo v20.11.0'
   fake_in "$BREW_PREFIX/bin" npx 'echo 10.2.4'
+  fake_in "$BREW_PREFIX/bin" npm 'echo 10.2.4'
   has_uv
   has_skillspector
   git_repo repo
