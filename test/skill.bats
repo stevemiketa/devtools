@@ -100,20 +100,27 @@ scanned() {
 
   run -1 "$HOME/bin/devtools-skill"
 
-  [ "$output" = "devtools-skill: usage: devtools-skill install SOURCE [--skill NAME]... [--yes]" ]
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: usage: devtools-skill install SOURCE [--skill NAME]... [--yes]" \
+    "devtools-skill: usage: devtools-skill update [SOURCE] [--skill NAME]... [--yes]" \
+    "devtools-skill: usage: devtools-skill accept SOURCE --skill NAME --reason TEXT")" ]
 }
 
 @test "no command, an unknown command or option, a missing or second SOURCE, or --skill without NAME stops with the usage line, before checking any Requirement" {
+  commands="$(printf '%s\n' \
+    "devtools-skill: usage: devtools-skill install SOURCE [--skill NAME]... [--yes]" \
+    "devtools-skill: usage: devtools-skill update [SOURCE] [--skill NAME]... [--yes]" \
+    "devtools-skill: usage: devtools-skill accept SOURCE --skill NAME --reason TEXT")"
   usage="devtools-skill: usage: devtools-skill install SOURCE [--skill NAME]... [--yes]"
 
   run -1 skill
-  [ "$output" = "$usage" ]
+  [ "$output" = "$commands" ]
 
   run -1 skill bogus mattpocock/skills
-  [ "$output" = "$usage" ]
+  [ "$output" = "$commands" ]
 
   run -1 skill --yes install mattpocock/skills
-  [ "$output" = "$usage" ]
+  [ "$output" = "$commands" ]
 
   run -1 skill install mattpocock/skills --bogus
   [ "$output" = "$usage" ]
@@ -700,6 +707,333 @@ scanned() {
   [ -d "$HOME/.agents/skills/grill-me" ]
   no_fetch_left
 }
+
+# update ------------------------------------------------------------------------
+
+# installed SOURCE NAME...: SOURCE publishes the skills NAME..., and an
+# earlier devtools-skill install has Installed them into the Skill store,
+# pinned to SOURCE's commit now. Needs requirements_present.
+installed() {
+  local name options=()
+  publishes "$@"
+  for name in "${@:2}"; do
+    options+=(--skill "$name")
+  done
+  skill install "$1" "${options[@]}" >/dev/null
+  forget_calls
+}
+
+@test "update with an unknown option, a second SOURCE or --skill without NAME stops with its usage line, and with a SOURCE that isn't a GitHub owner/repo, with a clear message, before checking any Requirement" {
+  usage="devtools-skill: usage: devtools-skill update [SOURCE] [--skill NAME]... [--yes]"
+
+  run -1 skill update --bogus
+  [ "$output" = "$usage" ]
+
+  run -1 skill update mattpocock/skills vercel-labs/skills
+  [ "$output" = "$usage" ]
+
+  run -1 skill update --skill
+  [ "$output" = "$usage" ]
+
+  run -1 skill update mattpocock/skills --skill --yes
+  [ "$output" = "$usage" ]
+
+  for source in ./my/skills https://github.com/mattpocock/skills mattpocock/skills@v1.0; do
+    run -1 skill update "$source" --yes
+    [ "$output" = "devtools-skill: $source isn't a GitHub owner/repo, such as mattpocock/skills: only those can be pinned to a commit, so local paths, URLs and @refs aren't supported" ]
+  done
+
+  [ -z "$(calls)" ]
+}
+
+@test "update Evaluates a stored skill's newer version and, as it passes, replaces the stored copy with it, from the same fetch, and moves its lock entry to the new commit" {
+  requirements_present
+  skills_package_installed
+  installed mattpocock/skills tdd
+  echo 'Changed upstream.' >>github/mattpocock/skills/skills/tdd/SKILL.md
+  pushed mattpocock/skills
+  commit=$(commit_of mattpocock/skills)
+
+  run -0 skill update mattpocock/skills
+
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: Evaluating skills from mattpocock/skills at $commit: tdd" \
+    "devtools-skill: installing skills from mattpocock/skills: tdd")" ]
+  [ "$(calls git skills.resolveSource)" = "$(printf '%s\n' \
+    "git --version" \
+    "git ls-remote https://github.com/mattpocock/skills.git HEAD" \
+    "skills.resolveSource mattpocock/skills {\"ref\":\"$commit\"}")" ]
+  read -r _ fetch _ <<<"$(calls skills.installSkills)"
+  [ "$(scanned)" = "$fetch/skills/tdd" ]
+  cmp "$HOME/.agents/skills/tdd/SKILL.md" github/mattpocock/skills/skills/tdd/SKILL.md
+  [ "$(stored tdd commit)" = "$commit" ]
+  [ "$(stored tdd ref)" = "$commit" ]
+  no_fetch_left
+}
+
+@test "a stored skill whose newer version is Refused keeps its files and lock entry exactly as they were, while the rest are Updated, and update exits 3" {
+  requirements_present
+  skills_package_installed
+  installed mattpocock/skills grill-me tdd
+  for name in grill-me tdd; do
+    echo 'Changed upstream.' >>"github/mattpocock/skills/skills/$name/SKILL.md"
+  done
+  pushed mattpocock/skills
+  commit=$(commit_of mattpocock/skills)
+  skillspector_reports tdd 27 complete 'PI3 MEDIUM SKILL.md:5 Changed upstream.'
+  cp -R "$HOME/.agents/skills/tdd" stored-tdd
+  entry=$(stored tdd)
+
+  run -3 skill update mattpocock/skills
+
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: Evaluating skills from mattpocock/skills at $commit: grill-me, tdd" \
+    "devtools-skill: warning: Refused tdd: risk score 27, CAUTION, highest severity MEDIUM, analysis complete" \
+    '  PI3 MEDIUM SKILL.md:5 "Changed upstream."' \
+    "  to reproduce: git clone https://github.com/mattpocock/skills.git skills && git -C skills checkout $commit && skillspector scan skills/skills/tdd --no-llm" \
+    "devtools-skill: installing skills from mattpocock/skills: grill-me")" ]
+  diff -r "$HOME/.agents/skills/tdd" stored-tdd
+  [ "$(stored tdd)" = "$entry" ]
+  # installSkills was never given tdd, so it couldn't touch it.
+  [[ "$(calls skills.installSkills)" == *'"skills":["grill-me"]'* ]]
+  cmp "$HOME/.agents/skills/grill-me/SKILL.md" github/mattpocock/skills/skills/grill-me/SKILL.md
+  [ "$(stored grill-me commit)" = "$commit" ]
+  no_fetch_left
+}
+
+@test "a stored skill already at its source's current commit is reported up to date, unscanned; with every one up to date, update fetches nothing" {
+  requirements_present
+  skills_package_installed
+  installed mattpocock/skills tdd
+  installed mattpocock/skills grill-me
+  commit=$(commit_of mattpocock/skills)
+  entry=$(stored grill-me)
+
+  run -0 skill update mattpocock/skills
+
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: up to date with mattpocock/skills at $commit: grill-me" \
+    "devtools-skill: Evaluating skills from mattpocock/skills at $commit: tdd" \
+    "devtools-skill: installing skills from mattpocock/skills: tdd")" ]
+  [ "$(scanned)" = "$(calls skills.installSkills | cut -d' ' -f2)/skills/tdd" ]
+  [ "$(stored grill-me)" = "$entry" ]
+  [ "$(stored tdd commit)" = "$commit" ]
+
+  forget_calls
+  run -0 skill update mattpocock/skills
+
+  [ "$output" = "devtools-skill: up to date with mattpocock/skills at $commit: grill-me, tdd" ]
+  [ "$(calls skills.resolveSource skillspector)" = "skillspector --version" ]
+  no_fetch_left
+}
+
+@test "update SOURCE Updates only the stored skills from SOURCE, and --skill, repeatable, only those it names" {
+  requirements_present
+  skills_package_installed
+  installed mattpocock/skills grill-me tdd zoom-out
+  installed someone/skills diagnose
+  for skill in mattpocock/skills/skills/grill-me mattpocock/skills/skills/tdd \
+    mattpocock/skills/skills/zoom-out someone/skills/skills/diagnose; do
+    echo 'Changed upstream.' >>"github/$skill/SKILL.md"
+  done
+  pushed mattpocock/skills
+  pushed someone/skills
+  commit=$(commit_of mattpocock/skills)
+  grill_me=$(stored grill-me)
+  diagnose=$(stored diagnose)
+
+  run -0 skill update mattpocock/skills --skill zoom-out --skill tdd
+
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: Evaluating skills from mattpocock/skills at $commit: tdd, zoom-out" \
+    "devtools-skill: installing skills from mattpocock/skills: tdd, zoom-out")" ]
+  [ "$(calls git | grep ls-remote)" = "git ls-remote https://github.com/mattpocock/skills.git HEAD" ]
+  [ "$(scanned | wc -l)" -eq 2 ]
+  [ "$(stored tdd commit)" = "$commit" ]
+  [ "$(stored zoom-out commit)" = "$commit" ]
+  [ "$(stored grill-me)" = "$grill_me" ]
+  [ "$(stored diagnose)" = "$diagnose" ]
+
+  forget_calls
+  run -0 skill update someone/skills
+
+  [ "$(calls git | grep ls-remote)" = "git ls-remote https://github.com/someone/skills.git HEAD" ]
+  [ "$(scanned | wc -l)" -eq 1 ]
+  [ "$(stored diagnose commit)" = "$(commit_of someone/skills)" ]
+  [ "$(stored grill-me)" = "$grill_me" ]
+  no_fetch_left
+}
+
+@test "update with no SOURCE covers every stored skill, grouped by the source its lock entry records, with one fetch per source; --skill narrows it" {
+  requirements_present
+  skills_package_installed
+  # Put in the store by the skills CLI, before devtools-skill, at a commit
+  # it didn't pin.
+  in_store anthropics/skills pdf
+  installed mattpocock/skills grill-me tdd
+  installed someone/skills diagnose
+  installed vercel-labs/skills find-skills
+  for skill in mattpocock/skills/skills/tdd someone/skills/skills/diagnose anthropics/skills/skills/pdf; do
+    echo 'Changed upstream.' >>"github/$skill/SKILL.md"
+  done
+  for source in mattpocock/skills someone/skills anthropics/skills; do
+    pushed "$source"
+  done
+  mattpocock=$(commit_of mattpocock/skills)
+  someone=$(commit_of someone/skills)
+  anthropics=$(commit_of anthropics/skills)
+
+  run -0 skill update
+
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: Evaluating skills from anthropics/skills at $anthropics: pdf" \
+    "devtools-skill: installing skills from anthropics/skills: pdf" \
+    "devtools-skill: Evaluating skills from mattpocock/skills at $mattpocock: grill-me, tdd" \
+    "devtools-skill: installing skills from mattpocock/skills: grill-me, tdd" \
+    "devtools-skill: Evaluating skills from someone/skills at $someone: diagnose" \
+    "devtools-skill: installing skills from someone/skills: diagnose" \
+    "devtools-skill: up to date with vercel-labs/skills at $(commit_of vercel-labs/skills): find-skills")" ]
+  [ "$(calls skills.resolveSource)" = "$(printf '%s\n' \
+    "skills.resolveSource anthropics/skills {\"ref\":\"$anthropics\"}" \
+    "skills.resolveSource mattpocock/skills {\"ref\":\"$mattpocock\"}" \
+    "skills.resolveSource someone/skills {\"ref\":\"$someone\"}")" ]
+  [ "$(scanned | wc -l)" -eq 4 ]
+  for skill in mattpocock/skills/skills/tdd someone/skills/skills/diagnose anthropics/skills/skills/pdf; do
+    cmp "$HOME/.agents/skills/${skill##*/}/SKILL.md" "github/$skill/SKILL.md"
+  done
+  [ "$(stored pdf ref)" = "$anthropics" ]
+  no_fetch_left
+
+  for source in mattpocock/skills someone/skills; do
+    pushed "$source"
+  done
+  forget_calls
+  run -0 skill update --skill diagnose
+
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: Evaluating skills from someone/skills at $(commit_of someone/skills): diagnose" \
+    "devtools-skill: installing skills from someone/skills: diagnose")" ]
+  [ "$(calls git | grep ls-remote)" = "git ls-remote https://github.com/someone/skills.git HEAD" ]
+  [ "$(stored tdd commit)" = "$mattpocock" ]
+  no_fetch_left
+}
+
+@test "update never Installs a skill that its source publishes but the Skill store lacks, and --skill naming one stops it with a clear message, before fetching anything" {
+  requirements_present
+  skills_package_installed
+  installed mattpocock/skills tdd
+  publishes mattpocock/skills grill-me
+  commit=$(commit_of mattpocock/skills)
+
+  run -0 skill update mattpocock/skills
+
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: Evaluating skills from mattpocock/skills at $commit: tdd" \
+    "devtools-skill: installing skills from mattpocock/skills: tdd")" ]
+  [ "$(scanned | wc -l)" -eq 1 ]
+  [[ "$(calls skills.installSkills)" == *'"skills":["tdd"]'* ]]
+  [ ! -e "$HOME/.agents/skills/grill-me" ]
+  [ -z "$(stored grill-me)" ]
+
+  forget_calls
+  run -1 skill update mattpocock/skills --skill tdd --skill grill-me
+
+  [ "$output" = "devtools-skill: grill-me isn't in the Skill store from mattpocock/skills, so it can't be Updated; Install it with devtools-skill install mattpocock/skills --skill grill-me" ]
+
+  run -1 skill update --skill grill-me
+
+  [ "$output" = "devtools-skill: grill-me isn't in the Skill store, so it can't be Updated; Install it with devtools-skill install SOURCE --skill grill-me" ]
+  [[ "$(calls git)" != *ls-remote* ]]
+  [ "$(calls skills.resolveSource skills.installSkills)" = "" ]
+  [ ! -e "$HOME/.agents/skills/grill-me" ]
+  no_fetch_left
+}
+
+@test "a scan that exits 2 stops update with a clear message, leaves every stored skill from that source as it was, and leaves no fetch behind" {
+  requirements_present
+  skills_package_installed
+  installed mattpocock/skills grill-me tdd
+  for name in grill-me tdd; do
+    echo 'Changed upstream.' >>"github/mattpocock/skills/skills/$name/SKILL.md"
+  done
+  pushed mattpocock/skills
+  commit=$(commit_of mattpocock/skills)
+  skillspector_fails tdd "Skill has 5001 files, more than the limit of 5000"
+  cp -R "$HOME/.agents/skills" stored-skills
+  grill_me=$(stored grill-me)
+  tdd=$(stored tdd)
+
+  run -1 skill update mattpocock/skills
+
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: Evaluating skills from mattpocock/skills at $commit: grill-me, tdd" \
+    "Error: Skill has 5001 files, more than the limit of 5000" \
+    "devtools-skill: SkillSpector couldn't Evaluate tdd, so nothing from mattpocock/skills is Installed")" ]
+  diff -r "$HOME/.agents/skills" stored-skills
+  [ "$(stored grill-me)" = "$grill_me" ]
+  [ "$(stored tdd)" = "$tdd" ]
+  [ "$(calls skills.installSkills)" = "" ]
+  no_fetch_left
+}
+
+@test "a stored skill that its source no longer publishes is left alone, with a warning, and the rest are Updated" {
+  requirements_present
+  skills_package_installed
+  installed mattpocock/skills grill-me tdd
+  rm -r github/mattpocock/skills/skills/tdd
+  echo 'Changed upstream.' >>github/mattpocock/skills/skills/grill-me/SKILL.md
+  pushed mattpocock/skills
+  commit=$(commit_of mattpocock/skills)
+  tdd=$(stored tdd)
+
+  run -0 skill update mattpocock/skills
+
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: warning: mattpocock/skills no longer publishes tdd, so the one in the Skill store is left alone" \
+    "devtools-skill: Evaluating skills from mattpocock/skills at $commit: grill-me" \
+    "devtools-skill: installing skills from mattpocock/skills: grill-me")" ]
+  [ "$(stored tdd)" = "$tdd" ]
+  [ -f "$HOME/.agents/skills/tdd/SKILL.md" ]
+  [ "$(stored grill-me commit)" = "$commit" ]
+  no_fetch_left
+}
+
+@test "update says when there's nothing to Update, and with no SOURCE leaves alone, with a warning, stored skills from a source that isn't a GitHub owner/repo" {
+  requirements_present
+  skills_package_installed
+
+  run -0 skill update
+
+  [ "$output" = "devtools-skill: the Skill store holds no skills to Update" ]
+
+  installed someone/skills grill-me
+  run -0 skill update mattpocock/skills
+
+  [ "$output" = "devtools-skill: the Skill store holds no skills from mattpocock/skills to Update" ]
+  [[ "$(calls git)" != *ls-remote* ]]
+
+  installed mattpocock/skills tdd
+  # The skills CLI records a skill from a git URL other than GitHub's with
+  # that URL as its source.
+  "$REAL_NODE" -e '
+    const fs = require("fs"), lock = process.argv[1], json = JSON.parse(fs.readFileSync(lock, "utf8"));
+    Object.assign(json.skills["grill-me"], { source: "https://gitlab.com/someone/skills.git", sourceType: "git" });
+    fs.writeFileSync(lock, `${JSON.stringify(json, null, 2)}\n`);' "$HOME/.agents/.skill-lock.json"
+  grill_me=$(stored grill-me)
+  pushed mattpocock/skills
+  commit=$(commit_of mattpocock/skills)
+  run -0 skill update
+
+  [ "$output" = "$(printf '%s\n' \
+    "devtools-skill: warning: https://gitlab.com/someone/skills.git isn't a GitHub owner/repo, so it can't be pinned to a commit, and its skills in the Skill store are left alone: grill-me" \
+    "devtools-skill: Evaluating skills from mattpocock/skills at $commit: tdd" \
+    "devtools-skill: installing skills from mattpocock/skills: tdd")" ]
+  [ "$(calls git | grep ls-remote)" = "git ls-remote https://github.com/mattpocock/skills.git HEAD" ]
+  [ "$(stored grill-me)" = "$grill_me" ]
+  no_fetch_left
+}
+
+# accept ------------------------------------------------------------------------
 
 @test "accept without SOURCE, --skill or --reason, with a second one of them, or with any other option stops with its usage line, before checking any Requirement" {
   usage="devtools-skill: usage: devtools-skill accept SOURCE --skill NAME --reason TEXT"
