@@ -112,7 +112,7 @@ A Requirement found below its required version is upgraded with `brew upgrade` w
 devtools-bootstrap: node at /Users/me/.nvm/versions/node/v22.19.0/bin/node is version 22.19.0, but 22.20 or later is required. Homebrew didn't install it, so upgrade it yourself, then run devtools-bootstrap again.
 ```
 
-For a too-old SkillSpector that Homebrew didn't install, the message also names the command that upgrades it, `uv tool install --python 3.13 skillspector==2.13.8`.
+A too-old SkillSpector always stops `devtools-bootstrap`, even one that Homebrew installed, and the message names the command that upgrades it, `uv tool install --python 3.13 skillspector==2.13.8`. It's never upgraded with `brew upgrade`, which would install whatever version Homebrew ships rather than the one devtools pins.
 
 ### 2. Install skills into the Skill store
 

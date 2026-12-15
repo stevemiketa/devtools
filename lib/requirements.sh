@@ -31,12 +31,14 @@
 #                 die, when req_install can't work on this machine. It runs
 #                 when the Requirement is missing, before asking to install
 #                 anything.
-#   req_upgrade   optionally, the command that upgrades a too-old copy that
-#                 Homebrew didn't install, for the message that stops the Tool
+#   req_upgrade   optionally, the one command that upgrades a too-old copy,
+#                 whoever installed it, such as SkillSpector's, which must
+#                 be an exact version. The Tool never runs it: it stops,
+#                 naming it, and never runs `brew upgrade` for it either.
 #
-# A too-old Requirement is upgraded the same way whatever it is, so no
-# definition says how: with `brew upgrade` when Homebrew installed the copy
-# found, and otherwise not at all (see ensure_requirements).
+# Otherwise a too-old Requirement is upgraded the same way whatever it is:
+# with `brew upgrade` when Homebrew installed the copy found, and otherwise
+# not at all (see ensure_requirements).
 
 requirement_homebrew() {
   req_label=Homebrew
@@ -233,7 +235,8 @@ requirement_bats_core() {
 #
 # Stops the Tool, through die, on an unsupported platform, when the user
 # declines, when a missing Requirement can't be installed on this machine, or
-# when a too-old Requirement wasn't installed by Homebrew.
+# when a too-old Requirement wasn't installed by Homebrew or has its own
+# req_upgrade.
 ensure_requirements() {
   local confirm=$1 requirement planned missing="" too_old="" action formula
   local declared=" " needed="" brought_in brought_in_missing=""
@@ -251,7 +254,7 @@ ensure_requirements() {
         missing="$missing${missing:+, }$(describe_requirement)"
         ;;
       too-old)
-        stop_unless_homebrews
+        stop_unless_brew_upgrades
         too_old="$too_old${too_old:+; }$(describe_too_old)"
         ;;
     esac
@@ -300,7 +303,7 @@ ensure_requirements() {
         fi
         ;;
       too-old)
-        stop_unless_homebrews
+        stop_unless_brew_upgrades
         action=upgrading
         info "$action $req_label"
         formula=$(homebrew_formula "$req_path")
@@ -318,13 +321,16 @@ ensure_requirements() {
   done
 }
 
-# stop_unless_homebrews: stop the Tool, through die, unless Homebrew
-# installed the copy found of the loaded too-old Requirement. Only Homebrew's
-# copies are upgraded; any other is left to the user's own version manager,
-# or to the req_upgrade command, which the message names.
-stop_unless_homebrews() {
+# stop_unless_brew_upgrades: stop the Tool, through die, unless `brew
+# upgrade` upgrades the loaded too-old Requirement: Homebrew installed the
+# copy found, and the definition has no req_upgrade of its own. A copy that
+# isn't Homebrew's is left to the user's own version manager, and one with
+# req_upgrade to that command, which the message names.
+stop_unless_brew_upgrades() {
+  [ -z "$req_upgrade" ] ||
+    die "$(describe_too_old). Upgrade it yourself with \`$req_upgrade\`, then run ${0##*/} again."
   homebrew_formula "$req_path" >/dev/null ||
-    die "$(describe_too_old). Homebrew didn't install it, so upgrade it yourself${req_upgrade:+ with \`$req_upgrade\`}, then run ${0##*/} again."
+    die "$(describe_too_old). Homebrew didn't install it, so upgrade it yourself, then run ${0##*/} again."
 }
 
 # homebrew_formula PATH: print the Homebrew formula that the command at PATH

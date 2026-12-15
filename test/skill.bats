@@ -240,7 +240,23 @@ scanned() {
 
   run -1 skill install mattpocock/skills <<<y
 
-  [ "$output" = "devtools-skill: skillspector at $HOME/.local/bin/skillspector is version 2.13.0, but 2.13.8 or later is required. Homebrew didn't install it, so upgrade it yourself with \`uv tool install --python 3.13 skillspector==2.13.8\`, then run devtools-skill again." ]
+  [ "$output" = "devtools-skill: skillspector at $HOME/.local/bin/skillspector is version 2.13.0, but 2.13.8 or later is required. Upgrade it yourself with \`uv tool install --python 3.13 skillspector==2.13.8\`, then run devtools-skill again." ]
+  [ "$(calls uv)" = "uv --version" ]
+}
+
+@test "a SkillSpector older than 2.13.8 that Homebrew installed stops the run too, naming the uv tool install command, and is never upgraded with brew upgrade" {
+  fake_homebrew
+  has_git
+  has_node
+  has_uv
+  formula skillspector 2.12.0 skillspector "$(skillspector_script 2.12.0)"
+  bottle skillspector 2.14.0 skillspector "$(skillspector_script 2.14.0)"
+  skillspector_on_pypi 2.13.8
+
+  run -1 skill install mattpocock/skills --yes </dev/null
+
+  [ "$output" = "devtools-skill: skillspector at $BREW_PREFIX/bin/skillspector is version 2.12.0, but 2.13.8 or later is required. Upgrade it yourself with \`uv tool install --python 3.13 skillspector==2.13.8\`, then run devtools-skill again." ]
+  [ "$(brew_changes)" = "" ]
   [ "$(calls uv)" = "uv --version" ]
 }
 
