@@ -353,8 +353,8 @@ fingerprints:
   [ "$(findings_in tdd.json)" = "0 SAFE " ]
 
   # An incomplete scan still makes a baseline, with a warning. Without a
-  # report scripted for a scan with a baseline, the baseline suppresses
-  # nothing.
+  # report scripted for a scan with a baseline, the baseline's findings
+  # still count.
   skillspector_reports wizard 5 partial 'DE1 LOW SKILL.md:2 .env'
   run -0 skillspector baseline skills/wizard --no-llm -o baselines/wizard.yaml
   has_line "Warning: Scan analysis is incomplete; the baseline accepts only observed findings and coverage gaps remain."

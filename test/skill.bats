@@ -609,7 +609,7 @@ scanned() {
   no_fetch_left
 }
 
-@test "skills already Installed from SOURCE are skipped, unscanned and unchanged; with --skill naming only those, install fetches nothing" {
+@test "skills already Installed from SOURCE are skipped, not Evaluated and unchanged; with --skill naming only those, install fetches nothing" {
   requirements_present
   skills_package_installed
   in_store mattpocock/skills grill-me
@@ -635,7 +635,7 @@ scanned() {
   [[ "$(calls git)" != *ls-remote* ]]
 }
 
-@test "a skill in the Skill store from another source is left alone, unscanned, with a warning" {
+@test "a skill in the Skill store from another source is left alone, not Evaluated, with a warning" {
   requirements_present
   skills_package_installed
   in_store someone/skills tdd
@@ -652,7 +652,7 @@ scanned() {
   [ "$(stored grill-me source)" = mattpocock/skills ]
 }
 
-@test "SkillSpector's own skill, skill-inspector from exactly NVIDIA/SkillSpector, is Installed the same way, but without a scan" {
+@test "SkillSpector's own skill, skill-inspector from exactly NVIDIA/SkillSpector, is Installed the same way, but without Evaluation" {
   requirements_present
   skills_package_installed
   publishes NVIDIA/SkillSpector skill-inspector
@@ -801,7 +801,7 @@ installed() {
   no_fetch_left
 }
 
-@test "a stored skill already at its source's current commit is reported up to date, unscanned; with every one up to date, update fetches nothing" {
+@test "a stored skill already at its source's current commit is reported up to date, not Evaluated; with every one up to date, update fetches nothing" {
   requirements_present
   skills_package_installed
   installed mattpocock/skills tdd

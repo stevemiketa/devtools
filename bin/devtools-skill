@@ -154,9 +154,9 @@ is_github_repo() {
 }
 
 # install_missing SOURCE [NAME...]: Evaluate the skills NAME... from the
-# Skill source SOURCE, or every skill it publishes when there's no NAME, and
+# source SOURCE, or every skill it publishes when there's no NAME, and
 # Install those that pass, from one pinned fetch (see lib/evaluation.sh).
-# Skills already Installed from SOURCE are skipped, unscanned, and with
+# Skills already Installed from SOURCE are skipped, not Evaluated, and with
 # NAME... they're not even fetched. A skill of the same name from somewhere
 # else is left alone too: Installing never changes a skill in the store.
 # Sets refused_skills to the Refused skills.
@@ -241,8 +241,8 @@ update_command() {
   [ ${#refused[@]} -eq 0 ] || exit 3
 }
 
-# stored_sources [NAME...]: print, once each and in order, the Skill source
-# of each skill in the Skill store, or of the skills NAME... in it.
+# stored_sources [NAME...]: print, once each and in order, the source of
+# each skill in the Skill store, or of the skills NAME... in it.
 stored_sources() {
   local name source _
   stored_skills | while IFS=$'\t' read -r name source _; do
@@ -252,13 +252,13 @@ stored_sources() {
 }
 
 # update_stored SOURCE [NAME...]: Update each skill in the Skill store from
-# the Skill source SOURCE, or the skills NAME... among them, to SOURCE's
-# default branch's commit: Evaluate those Installed at another commit, from
-# one pinned fetch, and replace the ones that pass with that fetch's copy.
-# Skills already at that commit are left alone, unscanned, and so are those
-# SOURCE no longer publishes, and every one when SOURCE, as the lock records
-# it, isn't a GitHub owner/repo. A Refused skill keeps its stored version,
-# files and lock entry, as installSkills is never given it. Sets
+# the source SOURCE, or the skills NAME... among them, to SOURCE's default
+# branch's commit: Evaluate those Installed at another commit, from one
+# pinned fetch, and replace the ones that pass with that fetch's copy.
+# Skills already at that commit are left alone, not Evaluated, and so are
+# those SOURCE no longer publishes, and every one when SOURCE, as the lock
+# records it, isn't a GitHub owner/repo. A Refused skill keeps its stored
+# version, files and lock entry, as installSkills is never given it. Sets
 # refused_skills to the Refused skills.
 update_stored() {
   local source=$1 name from commit names=() commits=() current i

@@ -109,7 +109,7 @@ is_store_link() {
 
 # skills_in_store SOURCE...: print, one per line, each skill in the Skill
 # store that the skills CLI's global lock records as Installed from one of the
-# Skill sources SOURCE.
+# sources SOURCE.
 #
 # The CLI writes its lock with JSON.stringify(lock, null, 2), so each skill's
 # entry is a line of its own at a fixed indent, with its fields one per line
@@ -147,7 +147,7 @@ skills_in_store() {
 
 # stored_skills: print, one per line, each skill in the Skill store that the
 # skills CLI's global lock records with a source, as NAME SOURCE COMMIT,
-# separated by tabs: the Skill source it was Installed from, as the lock
+# separated by tabs: the source it was Installed from, as the lock
 # spells it, and the commit it was Installed at, or - when the lock has none.
 # Reads the lock as skills_in_store does, but takes an entry's fields in any
 # order.

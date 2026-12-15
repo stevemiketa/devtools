@@ -5,7 +5,7 @@
 # lib/messages.sh and lib/skills.sh, and git, Node, npm and SkillSpector on
 # PATH.
 #
-# A Tool works on one Skill source at a time, through one open fetch:
+# A Tool works on one source at a time, through one open fetch:
 #
 #   open_fetch SOURCE [COMMIT]    pin the GitHub owner/repo SOURCE to COMMIT,
 #                                 by default its default branch's commit (see
@@ -58,7 +58,7 @@ SKILLSPECTOR_BASELINES=$(cd "${BASH_SOURCE[0]%/*}/.." && pwd -P)/config/skillspe
 # How many of a Refused skill's findings are printed, most severe first.
 TOP_FINDINGS=5
 
-# The open fetch: its Skill source, as given, the commit it's pinned to, the
+# The open fetch: its source, as given, the commit it's pinned to, the
 # folder it's in, and the name and folder (relative to fetch_root) of each
 # skill it publishes. Then the temporary folder holding it all, and the
 # helper's process.
@@ -205,8 +205,9 @@ evaluate_and_install() {
 # evaluate NAME: Evaluate the skill NAME in the open fetch, and set verdict to
 # passed or Refused. A Refused skill's summary goes to stderr: its risk
 # score, SkillSpector's recommendation, its most severe findings and the
-# command that reproduces them. SkillSpector's own skill passes unscanned,
-# and a skill holding a symlink is Refused unscanned.
+# command that reproduces them. SkillSpector's own skill passes without
+# Evaluation, and a skill holding a symlink is Refused before SkillSpector
+# scans it.
 #
 # The pass rule (spec #13): the analysis is complete, SkillSpector
 # recommends the skill as SAFE, and no HIGH or CRITICAL finding remains. So a

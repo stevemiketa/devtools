@@ -83,7 +83,7 @@ After checking `TARGET`, the Bootstrap runs these steps in order.
 | Requirement | Version | Installed with | Why |
 |---|---|---|---|
 | Homebrew | any | its official installer | installs the other Requirements |
-| git | any | `brew install git` | the Target repo; Homebrew; `devtools-skill` pins Skill sources to a commit |
+| git | any | `brew install git` | the Target repo; Homebrew; `devtools-skill` pins sources to a commit |
 | Node, with `npx` | 22.20 or later | `brew install node` | runs the `skills` package; 22.20 is its minimum |
 | uv | any | its official installer, `https://astral.sh/uv/install.sh`, with `UV_NO_MODIFY_PATH=1` | installs SkillSpector |
 | SkillSpector | 2.13.8 or later | `uv tool install --python 3.13 skillspector==2.13.8` | `devtools-skill` Evaluates skills with it |
@@ -245,7 +245,7 @@ A scan that errors isn't a Refusal. When SkillSpector exits 2, such as when it h
 devtools-skill install vercel-labs/skills --skill find-skills
 ```
 
-- Skills already Installed from `SOURCE` are skipped, unscanned and unchanged: `install` never changes a skill in the store. When `--skill` names only those, nothing is fetched.
+- Skills already Installed from `SOURCE` are skipped, not Evaluated, and left unchanged: `install` never changes a skill in the store. When `--skill` names only those, nothing is fetched.
 - A skill of the same name in the store from another source is left alone, with a warning.
 - `--skill` naming a skill that `SOURCE` doesn't publish stops `install` before anything is Evaluated.
 
@@ -261,7 +261,7 @@ Skills are Installed pinned to a commit, and `npx skills update -g` leaves pinne
 
 With `SOURCE`, `update` covers the stored skills from `SOURCE`; without it, every stored skill, grouped by the source its lock entry records, with one fetch per source. `--skill NAME`, repeatable, narrows either to the skills it names.
 
-- A skill already at its source's current commit is reported up to date and left alone, unscanned. With every one up to date, nothing is fetched.
+- A skill already at its source's current commit is reported up to date and left alone, not Evaluated. With every one up to date, nothing is fetched.
 - A Refused newer version leaves the stored skill exactly as it was, files and lock entry, and `update` exits 3.
 - A stored skill that its source no longer publishes is left alone, with a warning.
 - `update` never Installs: `--skill` naming a skill that isn't in the store stops it, naming the `devtools-skill install` command to run instead. With nothing to Update, it says so.
@@ -328,7 +328,7 @@ The tests run the real entry points (`./install`, `./check`, `bin/devtools-boots
 
 The fakes behind `devtools-skill` work together:
 
-- Skill sources are folders in a fake GitHub, which the fake `git ls-remote` and a fake `skills` package, `test/fakes/skills`, read. The fake `npm` installs that package.
+- Sources are folders in a fake GitHub, which the fake `git ls-remote` and a fake `skills` package, `test/fakes/skills`, read. The fake `npm` installs that package.
 - The fake `node` runs `lib/evaluation.mjs` and that package with your real Node, which is why `./check` needs Node.
 - The fake `skillspector` writes the JSON report that a test scripts for a skill, or a baseline of its findings, and exits as the real one does.
 - uv's official installer is served to the fake `curl`, as Homebrew's and Claude Code's are, and the fake `uv` installs SkillSpector from a fake PyPI.

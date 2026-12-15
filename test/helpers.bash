@@ -213,7 +213,7 @@ else
 fi'
 }
 
-# publishes SOURCE NAME...: the Skill source SOURCE, a GitHub owner/repo,
+# publishes SOURCE NAME...: the source SOURCE, a GitHub owner/repo,
 # publishes the skills NAME..., each a folder holding a SKILL.md, in a fake
 # GitHub that the fake skills CLI (see npx_runs_skills), the fake skills
 # package (see npm_script) and the fake git (see git_script) read. Like a
@@ -390,7 +390,7 @@ EOF
 
 # Fakes for devtools-skill ------------------------------------------------------
 #
-# devtools-skill pins a Skill source with git, fetches and Installs it with
+# devtools-skill pins a source with git, fetches and Installs it with
 # the skills package's JS API (installed with npm, run by Node through
 # lib/evaluation.mjs), and Evaluates each skill with SkillSpector (installed
 # with uv). Each is faked at the process boundary by a script below, for
@@ -720,7 +720,7 @@ skillspector_reports() {
 
 # skillspector_reports_with_baseline NAME SCORE STATUS [FINDING...]: like
 # skillspector_reports, but for a scan of the skill NAME with a --baseline:
-# what it reports once the baseline's findings are suppressed.
+# what it reports once the baseline's findings are Accepted.
 skillspector_reports_with_baseline() {
   skillspector_reports "$1.baseline" "${@:2}"
 }
