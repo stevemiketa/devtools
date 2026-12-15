@@ -755,17 +755,19 @@ $issues
 EOF
 }
 
-# stored NAME FIELD: print the field FIELD of the skill NAME's entry
-# in the skills package's global lock, or nothing when there is none. Reads
-# the lock as JSON, with the real Node.
+# stored NAME [FIELD]: print the field FIELD of the skill NAME's entry
+# in the skills package's global lock, or the whole entry, as JSON, without
+# FIELD; or nothing when there is none. Reads the lock as JSON, with the real
+# Node.
 stored() {
   local lock=$HOME/.agents/.skill-lock.json
   [ -z "${XDG_STATE_HOME:-}" ] || lock=$XDG_STATE_HOME/skills/.skill-lock.json
   [ -f "$lock" ] || return 0
   "$REAL_NODE" -e '
     const [lock, name, field] = process.argv.slice(1);
-    const value = JSON.parse(require("fs").readFileSync(lock, "utf8")).skills[name]?.[field];
-    if (value !== undefined) console.log(value);' "$lock" "$1" "$2"
+    const entry = JSON.parse(require("fs").readFileSync(lock, "utf8")).skills[name];
+    const value = field === undefined ? entry && JSON.stringify(entry) : entry?.[field];
+    if (value !== undefined) console.log(value);' "$lock" "$@"
 }
 
 # calls [NAME...]: print each recorded call of the fakes NAME..., or of every

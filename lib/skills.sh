@@ -145,6 +145,44 @@ skills_in_store() {
   done <"$lock"
 }
 
+# stored_skills: print, one per line, each skill in the Skill store that the
+# skills CLI's global lock records with a source, as NAME SOURCE COMMIT,
+# separated by tabs: the Skill source it was Installed from, as the lock
+# spells it, and the commit it was Installed at, or - when the lock has none.
+# Reads the lock as skills_in_store does, but takes an entry's fields in any
+# order.
+stored_skills() {
+  local lock line name="" source="" commit="" in_skills=""
+  local skills_start='^  "skills": \{$' entry='^    "([a-z0-9._-]+)": \{$' entry_end='^    \},?$'
+  local field='^      "(source|commit)": "([^"]*)",?$'
+  if [ -n "${XDG_STATE_HOME:-}" ]; then
+    lock=$XDG_STATE_HOME/skills/.skill-lock.json
+  else
+    lock=$HOME/.agents/.skill-lock.json
+  fi
+  [ -f "$lock" ] || return 0
+  while IFS= read -r line; do
+    if [ -z "$in_skills" ]; then
+      [[ $line =~ $skills_start ]] && in_skills=1
+      continue
+    fi
+    case $line in "  }"*) break ;; esac
+    if [[ $line =~ $entry ]]; then
+      name=${BASH_REMATCH[1]} source="" commit=""
+    elif [[ $line =~ $field ]]; then
+      case ${BASH_REMATCH[1]} in
+        source) source=${BASH_REMATCH[2]} ;;
+        commit) commit=${BASH_REMATCH[2]} ;;
+      esac
+    elif [[ $line =~ $entry_end ]] && [ -n "$name" ]; then
+      if [ -n "$source" ] && [ -d "$SKILL_STORE/$name" ]; then
+        printf '%s\t%s\t%s\n' "$name" "$source" "${commit:--}"
+      fi
+      name=""
+    fi
+  done <"$lock"
+}
+
 # is_one_of WORD CHOICE...: succeed when WORD is one of CHOICE.
 is_one_of() {
   local word=$1 choice
