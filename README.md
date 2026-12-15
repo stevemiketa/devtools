@@ -96,7 +96,7 @@ A Requirement is present when its commands are on `PATH` at the required version
 
 - **Homebrew:** `devtools-bootstrap` runs `sudo -v` first. On Linux it then installs Homebrew's prerequisites with `sudo apt-get` (`apt-get update`, then `build-essential procps curl file git`) or `sudo dnf` (the `development-tools` group, then `procps-ng curl file git`). Last, it runs Homebrew's official installer unattended, which on macOS also installs the Xcode Command Line Tools.
 - **uv:** its official installer puts `uv` in `~/.local/bin`, on macOS and Linux alike. `UV_INSTALL_DIR` keeps it there even when `XDG_BIN_HOME` or `XDG_DATA_HOME` is set, which the installer would otherwise prefer. `UV_NO_MODIFY_PATH=1` stops it from editing your shell startup files: `~/.dotfiles/devtools` already puts `~/.local/bin` on `PATH`, so devtools stays the only thing managing it.
-- **SkillSpector:** uv installs it as a tool, with a prebuilt Python 3.13, and puts `skillspector` in `~/.local/bin`, which `UV_TOOL_BIN_DIR` sets whatever the `XDG_*` variables say. devtools installs exactly 2.13.8, set in one place, `SKILLSPECTOR_VERSION` in `lib/requirements.sh`, so its findings stay stable and Accepted findings keep matching (see [Accept findings](#accept-findings)). It comes from uv rather than Homebrew because Homebrew has no prebuilt `skillspector` for Intel Macs, or for an Intel Homebrew under Rosetta: there it compiles Rust, LLVM, GCC and Python from source, for hours. uv uses a prebuilt Python and prebuilt packages for the native libraries SkillSpector uses, on every supported platform.
+- **SkillSpector:** uv installs it as a tool, with a prebuilt Python 3.13, and puts `skillspector` in `~/.local/bin`, which `UV_TOOL_BIN_DIR` sets whatever the `XDG_*` variables say. devtools installs exactly 2.13.8, set in one place, `SKILLSPECTOR_VERSION` in `lib/requirements.sh`, so its findings stay stable and Accepted findings keep matching (see [Accept findings](#accept-findings)). As for any Requirement, a newer `skillspector` already on `PATH` is used as it is. That fails closed: Accepted findings are tied to the SkillSpector version that recorded them, so under any other version they count again, and a skill that passes with 2.13.8 may be Refused there, never the reverse. It comes from uv rather than Homebrew because Homebrew has no prebuilt `skillspector` for Intel Macs, or for an Intel Homebrew under Rosetta: there it compiles Rust, LLVM, GCC and Python from source, for hours. uv uses a prebuilt Python and prebuilt packages for the native libraries SkillSpector uses, on every supported platform.
 - **Claude Code:** its official installer puts `claude` in `~/.local/bin`, on macOS and Linux alike.
 
 On a Linux distro with neither `apt-get` nor `dnf`, or on any other operating system, `devtools-bootstrap` stops before it checks any Requirement, whether or not Homebrew is installed.
@@ -288,7 +288,7 @@ Review the file, then commit it, so the skill passes on every machine. `accept` 
 An acceptance covers one exact version of the skill. SkillSpector fingerprints each finding by SkillSpector's version, the file the finding is in and that file's full text, so:
 
 - a finding counts again once the file it's in changes;
-- every Accepted finding counts again when devtools' SkillSpector version changes, until you review it and run `accept` again.
+- every Accepted finding counts again under any other SkillSpector version, such as after devtools' SkillSpector version changes, or with a newer `skillspector` on `PATH`, until you review it and run `accept` again with that version.
 
 So an acceptance never covers content you haven't seen. A skill whose name holds a `/`, or is `.` or `..`, can't have Accepted findings, and `accept` stops for it.
 
@@ -296,7 +296,16 @@ So an acceptance never covers content you haven't seen. A skill whose name holds
 
 Skills put in the Skill store before `devtools-skill`, or around it with `npx skills add -g`, were never Evaluated, and nothing checks the store after the fact. To bring an existing store under Evaluation:
 
-1. Remove the stored skills: `npx --yes skills@1.10.1 remove -g --all` removes every skill the `skills` CLI's global lock records.
+1. Move the Skill store and the `skills` CLI's global lock aside, so that no agent reads the skills and devtools no longer counts them as Installed:
+
+   ```sh
+   mv ~/.agents/skills ~/.agents/skills.before-evaluation
+   mv ~/.agents/.skill-lock.json ~/.agents/.skill-lock.json.before-evaluation
+   ```
+
+   With `XDG_STATE_HOME` set, the lock is `$XDG_STATE_HOME/skills/.skill-lock.json` instead. The lock also records skills installed globally for other agents: they stay where they are, but the `skills` CLI no longer tracks them. Delete the two moved copies once you no longer need them.
+
+   Don't use `npx skills remove -g --all` for this. Without `--agent`, `skills@1.10.1` also deletes every skill of the same name from each other agent's global folder, such as one of your own in `~/.claude/skills`. With `--agent codex`, it reports success but leaves the store's copy and its lock entry whenever another agent it finds installed still has that skill, as every agent that reads `~/.agents/skills`, such as Amp, does.
 2. Accept the findings you've reviewed, in the skills that Evaluation would Refuse, with `devtools-skill accept`, and commit the files.
 3. Run `devtools-bootstrap` again in your Target repos. It Evaluates and Installs the Skill sources' skills, and removes the links to any that were Refused.
 4. Install `find-skills` again, as it isn't from a Skill source: `devtools-skill install vercel-labs/skills --skill find-skills`.
