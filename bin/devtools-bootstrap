@@ -31,18 +31,22 @@ DEVTOOLS_ROOT=$(cd "$(dirname "$self")/.." && pwd -P)
 
 # The Bootstrap's Requirements, in the order they are installed. Each is
 # defined in lib/requirements.sh. NAME>=VERSION accepts VERSION or later.
+# They include devtools-skill's, so that the Bootstrap's one confirmation
+# covers what devtools-skill needs, and devtools-skill finds it all present.
 REQUIREMENTS=(
   homebrew      # installs the other Requirements
-  git           # the Target repo; Homebrew
-  'node>=22.20' # brings npx; the skills CLI's minimum
+  git           # the Target repo; Homebrew; devtools-skill pins Skill sources
+  'node>=22.20' # runs the skills package; the skills CLI's minimum
+  uv            # installs SkillSpector
+  "skillspector>=$SKILLSPECTOR_VERSION" # devtools-skill Evaluates skills
   gh            # Matt Pocock's skills use it for GitHub issues
   claude-code   # runs the setup skill
 )
 
 # The Skill sources: the published collections of skills that the Bootstrap
-# Installs into the Skill store, all of each one's skills. Each is a GitHub
-# owner/repo, spelled as GitHub spells it, because that's how the skills CLI
-# records where a skill came from.
+# Installs into the Skill store, all of each one's skills that pass
+# Evaluation. Each is a GitHub owner/repo, spelled as GitHub spells it,
+# because that's how the skills package records where a skill came from.
 SKILL_SOURCES=(
   mattpocock/skills
 )
@@ -68,7 +72,7 @@ main() {
   top=$(repo_top "$target") || die "$target is not a git repository"
   target=$top
   ensure_requirements "$confirm" "${REQUIREMENTS[@]}"
-  install_skills "${SKILL_SOURCES[@]}"
+  install_missing_skills "$confirm" "${SKILL_SOURCES[@]}"
   link_skills "$target" "${SKILL_SOURCES[@]}"
   remove_gone_links "$target"
   remove_global_links "$target" "${SKILL_SOURCES[@]}"
@@ -93,6 +97,29 @@ repo_top() {
     dir=${dir%/*}
   done
   printf '%s\n' "${dir:-/}"
+}
+
+# install_missing_skills --ask|--yes SOURCE...: Install into the Skill store
+# each skill that a Skill source SOURCE publishes and the store lacks, through
+# this clone's own devtools-skill, so that every skill is Evaluated first. It
+# only adds skills: it never Updates one already in the store (ADR-0001).
+#
+# A Refused skill doesn't stop the Bootstrap: devtools-skill exits 3 having
+# said why, and the skills that passed are Linked as usual. Any other failure
+# stops it.
+install_missing_skills() {
+  local confirm=$1 source status yes=()
+  shift
+  [ "$confirm" != --yes ] || yes=(--yes)
+  for source in "$@"; do
+    status=0
+    "$DEVTOOLS_ROOT/bin/devtools-skill" install "$source" ${yes[@]+"${yes[@]}"} || status=$?
+    case $status in
+      0) ;;
+      3) warn "carrying on without the skills from $source that were Refused" ;;
+      *) die "installing skills from $source failed" ;;
+    esac
+  done
 }
 
 # run_setup TARGET: run the skills' setup in TARGET, in an interactive Claude

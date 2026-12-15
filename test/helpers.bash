@@ -451,13 +451,14 @@ esac
 EOF
 }
 
-# node_script: the script for a fake node 26.4.0, which runs everything but
-# --version with the developer's real Node (see REAL_NODE).
+# node_script [VERSION]: the script for a fake node at VERSION, 26.4.0 by
+# default, which runs everything but --version with the developer's real
+# Node (see REAL_NODE).
 node_script() {
-  printf 'node=%q\n' "$REAL_NODE"
+  printf 'node=%q\nversion=%q\n' "$REAL_NODE" "${1:-26.4.0}"
   cat <<'EOF'
 case $1 in
-  --version) echo v26.4.0 ;;
+  --version) echo "v$version" ;;
   *)
     if [ -z "$node" ]; then
       echo "fake node: the tests run Node scripts with the real Node, and none is on PATH" >&2
