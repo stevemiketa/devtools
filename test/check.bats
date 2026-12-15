@@ -6,9 +6,12 @@ load helpers.bash
 
 setup() {
   setup_sandbox
-  # Both Requirements of developing devtools start missing, even where the
-  # system has its own copy, such as shellcheck on GitHub's Ubuntu runner.
-  hide shellcheck bats
+  # Lint and the tests start missing, even where the system has its own
+  # copy, such as shellcheck on GitHub's Ubuntu runner. Node starts present,
+  # as on GitHub's runners, unless a test says otherwise.
+  hide shellcheck bats node npx npm
+  fake node "$NODE"
+  fake npm "$NPM"
   # Run as on a developer's machine, even when CI runs the tests.
   unset CI
 }
@@ -21,10 +24,16 @@ check() {
 # succeed silently, as when lint and the tests pass.
 SHELLCHECK='case $1 in --version) printf "%s\n" "ShellCheck - shell script analysis tool" "version: 0.11.0" "license: GNU General Public License, version 3" "website: https://www.shellcheck.net" ;; esac'
 BATS='case $1 in --version) echo "Bats 1.13.0" ;; esac'
+NODE='case $1 in --version) echo v26.4.0 ;; esac'
+NPM='case $1 in --version) echo 11.6.2 ;; esac'
 
-# Bottles of shellcheck and bats-core for the fake Homebrew to install.
+# Bottles of shellcheck, bats-core and Node for the fake Homebrew to install.
 shellcheck_bottle() { bottle shellcheck 0.11.0 shellcheck "$SHELLCHECK"; }
 bats_bottle() { bottle bats-core 1.13.0 bats "$BATS"; }
+node_bottle() {
+  bottle node 26.4.0 node "$NODE"
+  bottle node 26.4.0 npm "$NPM"
+}
 
 # work NAME: print each recorded call of the fake NAME that did some work,
 # leaving out calls that only asked for its version.
@@ -48,6 +57,24 @@ work() {
     "check: installing bats-core")" ]
   [ "$(brew_changes)" = "$(printf '%s\n' "brew install shellcheck" "brew install bats-core")" ]
   [ -n "$(work shellcheck)" ]
+  [ "$(work bats)" = "bats test" ]
+}
+
+@test "with Node missing too, check installs it through Homebrew, as the tests run Node scripts" {
+  rm "$FAKES/node" "$FAKES/npm"
+  fake_homebrew
+  shellcheck_bottle
+  bats_bottle
+  node_bottle
+
+  run -0 check --yes </dev/null
+
+  [ "$output" = "$(printf '%s\n' \
+    "check: missing Requirements to install: shellcheck 0.11 or later, bats-core 1.5 or later, Node 20 or later" \
+    "check: installing shellcheck" \
+    "check: installing bats-core" \
+    "check: installing Node")" ]
+  [ "$(brew_changes)" = "$(printf '%s\n' "brew install shellcheck" "brew install bats-core" "brew install node")" ]
   [ "$(work bats)" = "bats test" ]
 }
 

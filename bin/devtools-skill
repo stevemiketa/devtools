@@ -1,0 +1,282 @@
+#!/bin/bash
+# devtools-skill: Evaluate skills with SkillSpector, and Install into the
+# Skill store only those that pass (see ADR-0002).
+#
+#   devtools-skill install SOURCE [--skill NAME]... [--yes]
+#   devtools-skill update [SOURCE] [--skill NAME]... [--yes]
+#   devtools-skill accept SOURCE --skill NAME --reason TEXT
+#
+# install Installs skills that SOURCE, a GitHub owner/repo, publishes and the
+# Skill store lacks. update Evaluates the newer version of skills already in
+# the store, from SOURCE or else from every source, and Updates those that
+# pass. --skill, repeatable, chooses skills. --yes installs missing
+# Requirements without asking.
+#
+# accept Accepts, for TEXT, the findings in the skill NAME at SOURCE's
+# current commit, in a file in this clone's config/ to review and commit;
+# Evaluation then no longer counts them. It Installs nothing.
+#
+# Exits 0 when everything asked for passed or was already present, 1 on a
+# failure, and 3 when the run finished but at least one skill was Refused.
+set -euo pipefail
+
+# Follow this Tool's ~/bin link back to the clone, then load the shared modules.
+self=${BASH_SOURCE[0]}
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+DEVTOOLS_ROOT=$(cd "$(dirname "$self")/.." && pwd -P)
+# shellcheck source=lib/messages.sh
+. "$DEVTOOLS_ROOT/lib/messages.sh"
+# shellcheck source=lib/platform.sh
+. "$DEVTOOLS_ROOT/lib/platform.sh"
+# shellcheck source=lib/requirements.sh
+. "$DEVTOOLS_ROOT/lib/requirements.sh"
+# shellcheck source=lib/files.sh
+. "$DEVTOOLS_ROOT/lib/files.sh"
+# shellcheck source=lib/skills.sh
+. "$DEVTOOLS_ROOT/lib/skills.sh"
+# shellcheck source=lib/evaluation.sh
+. "$DEVTOOLS_ROOT/lib/evaluation.sh"
+
+# devtools-skill's Requirements, in the order they are installed. Each is
+# defined in lib/requirements.sh. NAME>=VERSION accepts VERSION or later.
+REQUIREMENTS=(
+  homebrew      # installs git and Node
+  git           # the skills package fetches sources with it; Homebrew
+  'node>=22.20' # runs the skills package; the skills CLI's minimum
+  uv            # installs SkillSpector
+  "skillspector>=$SKILLSPECTOR_VERSION" # Evaluates skills
+)
+
+# Each command's usage line.
+INSTALL_USAGE="usage: devtools-skill install SOURCE [--skill NAME]... [--yes]"
+UPDATE_USAGE="usage: devtools-skill update [SOURCE] [--skill NAME]... [--yes]"
+ACCEPT_USAGE="usage: devtools-skill accept SOURCE --skill NAME --reason TEXT"
+
+# Each command is a function, COMMAND_command, that takes the command's
+# arguments.
+main() {
+  case ${1:-} in
+    install) shift && install_command "$@" ;;
+    update) shift && update_command "$@" ;;
+    accept) shift && accept_command "$@" ;;
+    *) die "$INSTALL_USAGE" "$UPDATE_USAGE" "$ACCEPT_USAGE" ;;
+  esac
+}
+
+# install_command SOURCE [--skill NAME]... [--yes]
+install_command() {
+  local source="" confirm=--ask skills=()
+  read_source_and_skills "$INSTALL_USAGE" "$@"
+  [ -n "$source" ] || die "$INSTALL_USAGE"
+  ensure_github_repo "$source"
+
+  ensure_requirements "$confirm" "${REQUIREMENTS[@]}"
+  install_missing "$source" ${skills[@]+"${skills[@]}"}
+  # The run finished, but not everything asked for was Installed.
+  [ ${#refused_skills[@]} -eq 0 ] || exit 3
+}
+
+# read_source_and_skills USAGE [SOURCE] [--skill NAME]... [--yes]: read
+# install's or update's arguments into the caller's source, skills (each
+# NAME) and confirm (--yes, or else --ask), or stop with USAGE, the
+# command's usage line. The caller decides whether SOURCE is required.
+read_source_and_skills() {
+  local usage=$1
+  shift
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --yes) confirm=--yes ;;
+      --skill)
+        case ${2:--} in -*) die "$usage" ;; esac
+        skills+=("$2")
+        shift
+        ;;
+      -*) die "$usage" ;;
+      *)
+        [ -z "$source" ] || die "$usage"
+        source=$1
+        ;;
+    esac
+    shift
+  done
+}
+
+# accept_command SOURCE --skill NAME --reason TEXT
+accept_command() {
+  local source="" skill="" reason=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --skill | --reason)
+        case ${2:--} in -*) die "$ACCEPT_USAGE" ;; esac
+        if [ "$1" = --skill ]; then
+          [ -z "$skill" ] || die "$ACCEPT_USAGE"
+          skill=$2
+        else
+          [ -z "$reason" ] || die "$ACCEPT_USAGE"
+          reason=$2
+        fi
+        shift
+        ;;
+      -*) die "$ACCEPT_USAGE" ;;
+      *)
+        [ -z "$source" ] || die "$ACCEPT_USAGE"
+        source=$1
+        ;;
+    esac
+    shift
+  done
+  [ -n "$source" ] && [ -n "$skill" ] && [ -n "$reason" ] || die "$ACCEPT_USAGE"
+  ensure_github_repo "$source"
+
+  ensure_requirements --ask "${REQUIREMENTS[@]}"
+  # Fetched as for Evaluation, but nothing is Installed from it.
+  open_fetch "$source"
+  accept_findings "$skill" "$reason"
+  close_fetch
+}
+
+# ensure_github_repo SOURCE: stop the Tool, through die, unless SOURCE is a
+# GitHub owner/repo: the only kind of source that can be pinned to a commit
+# (see ADR-0002). A path, a URL or an owner/repo@ref isn't one. An owner/repo
+# is taken for GitHub's even when a local folder has that name.
+ensure_github_repo() {
+  is_github_repo "$1" ||
+    die "$1 isn't a GitHub owner/repo, such as mattpocock/skills: only those can be pinned to a commit, so local paths, URLs and @refs aren't supported"
+}
+
+# is_github_repo SOURCE: succeed when SOURCE is a GitHub owner/repo (see
+# ensure_github_repo).
+is_github_repo() {
+  local owner_repo='^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$'
+  [[ $1 =~ $owner_repo ]] || return 1
+  case ${1#*/} in
+    . | ..) return 1 ;;
+  esac
+}
+
+# install_missing SOURCE [NAME...]: Evaluate the skills NAME... from the
+# source SOURCE, or every skill it publishes when there's no NAME, and
+# Install those that pass, from one pinned fetch (see lib/evaluation.sh).
+# Skills already Installed from SOURCE are skipped, not Evaluated, and with
+# NAME... they're not even fetched. A skill of the same name from somewhere
+# else is left alone too: Installing never changes a skill in the store.
+# Sets refused_skills to the Refused skills.
+install_missing() {
+  local source=$1 stored name missing=() wanted=()
+  shift
+  stored=$(skills_in_store "$source")
+  if [ $# -gt 0 ]; then
+    for name in "$@"; do
+      is_line_of "$name" "$stored" || missing+=("$name")
+    done
+    [ ${#missing[@]} -gt 0 ] || return 0
+  fi
+
+  open_fetch "$source"
+  if [ $# -gt 0 ]; then
+    for name in "${missing[@]}"; do
+      fetch_publishes "$name" || die "$source doesn't publish a skill named $name"
+    done
+  else
+    while IFS= read -r name; do
+      is_line_of "$name" "$stored" || missing+=("$name")
+    done < <(fetch_skill_names)
+  fi
+  for name in ${missing[@]+"${missing[@]}"}; do
+    if [ -e "$SKILL_STORE/$name" ] || [ -L "$SKILL_STORE/$name" ]; then
+      warn "$SKILL_STORE/$name wasn't installed from $source, so it's left alone"
+      continue
+    fi
+    wanted+=("$name")
+  done
+  [ ${#wanted[@]} -eq 0 ] || evaluate_and_install "${wanted[@]}"
+  close_fetch
+}
+
+# update_command [SOURCE] [--skill NAME]... [--yes]
+update_command() {
+  local source="" confirm=--ask skills=() from=() name sources=() refused=()
+  read_source_and_skills "$UPDATE_USAGE" "$@"
+  [ -z "$source" ] || ensure_github_repo "$source"
+
+  ensure_requirements "$confirm" "${REQUIREMENTS[@]}"
+  # Updating never Installs a skill: that's what install is for.
+  [ -z "$source" ] || from=(--from "$source")
+  for name in ${skills[@]+"${skills[@]}"}; do
+    [ -n "$(stored_skills ${from[@]+"${from[@]}"} "$name")" ] ||
+      die "$name isn't in the Skill store${source:+ from $source}, so it can't be Updated; Install it with devtools-skill install ${source:-SOURCE} --skill $name"
+  done
+
+  if [ -n "$source" ]; then
+    sources=("$source")
+  else
+    while IFS= read -r source; do
+      sources+=("$source")
+    done < <(stored_sources ${skills[@]+"${skills[@]}"})
+    [ ${#sources[@]} -gt 0 ] || info "the Skill store holds no skills to Update"
+  fi
+  for source in ${sources[@]+"${sources[@]}"}; do
+    update_stored "$source" ${skills[@]+"${skills[@]}"}
+    refused+=(${refused_skills[@]+"${refused_skills[@]}"})
+  done
+  # The run finished, but at least one newer version was Refused.
+  [ ${#refused[@]} -eq 0 ] || exit 3
+}
+
+# update_stored SOURCE [NAME...]: Update each skill in the Skill store from
+# the source SOURCE, or the skills NAME... among them, to SOURCE's default
+# branch's commit: Evaluate those Installed at another commit, from one
+# pinned fetch, and replace the ones that pass with that fetch's copy.
+# Skills already at that commit are left alone, not Evaluated, and so are
+# those SOURCE no longer publishes, and every one when SOURCE, as the lock
+# records it, isn't a GitHub owner/repo. A Refused skill keeps its stored
+# version, files and lock entry, as installSkills is never given it. Sets
+# refused_skills to the Refused skills.
+update_stored() {
+  local source=$1 name commit names=() commits=() current i
+  local up_to_date=() older=() published=()
+  shift
+  refused_skills=()
+  while IFS=$'\t' read -r name _ commit; do
+    names+=("$name") commits+=("$commit")
+  done < <(stored_skills --from "$source" "$@")
+  if [ ${#names[@]} -eq 0 ]; then
+    info "the Skill store holds no skills from $source to Update"
+    return 0
+  elif ! is_github_repo "$source"; then
+    warn "$source isn't a GitHub owner/repo, so it can't be pinned to a commit, and its skills in the Skill store are left alone: $(list_of "${names[@]}")"
+    return 0
+  fi
+
+  current=$(default_branch_commit "$source") || exit
+  i=0
+  while [ "$i" -lt ${#names[@]} ]; do
+    if [ "${commits[$i]}" = "$current" ]; then
+      up_to_date+=("${names[$i]}")
+    else
+      older+=("${names[$i]}")
+    fi
+    i=$((i + 1))
+  done
+  [ ${#up_to_date[@]} -eq 0 ] || info "up to date with $source at $current: $(list_of "${up_to_date[@]}")"
+  [ ${#older[@]} -gt 0 ] || return 0
+
+  open_fetch "$source" "$current"
+  for name in "${older[@]}"; do
+    if fetch_publishes "$name"; then
+      published+=("$name")
+    else
+      warn "$source no longer publishes $name, so the one in the Skill store is left alone"
+    fi
+  done
+  [ ${#published[@]} -eq 0 ] || evaluate_and_install "${published[@]}"
+  close_fetch
+}
+
+main "$@"

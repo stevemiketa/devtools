@@ -1,60 +1,12 @@
 # shellcheck shell=bash
 # The Skill store and Skill sources (see GLOSSARY.md and ADR-0001). Needs
-# lib/messages.sh, lib/files.sh, Node's npx on PATH, and git to Link skills
-# into a repo.
+# lib/messages.sh, lib/files.sh, and git to Link skills into a repo. Skills
+# enter the store only through devtools-skill, which Evaluates them first
+# (see lib/evaluation.sh and ADR-0002).
 
-# The skills CLI, pinned so that its flags and folder layout can't change
-# underneath devtools. It always runs as `npx --yes "$SKILLS_CLI" ...`:
-# without --yes, npx itself asks before fetching a package it hasn't cached.
-SKILLS_CLI=skills@1.10.1
-
-# The Skill store. `skills add -g -a codex` Installs here and nowhere else.
+# The Skill store. Installing globally for codex alone writes here and
+# nowhere else.
 SKILL_STORE=$HOME/.agents/skills
-
-# install_skills SOURCE...: Install into the Skill store each skill that a
-# Skill source publishes and the store doesn't hold yet. Never changes a skill
-# already in the store: one the skills CLI didn't Install from that source is
-# left alone, with a warning.
-install_skills() {
-  local source listing line name listed_any installed_from_source missing names
-  # A skill's line in the CLI's listing: its name, in the CLI's own alphabet
-  # for skill names. NO_COLOR keeps colour codes out of it, which the CLI
-  # otherwise adds when CI is set, even with its output captured.
-  local name_line='^│    ([a-z0-9._-]+)$'
-  for source in "$@"; do
-    listed_any="" missing=()
-    # The CLI prints its errors on stdout, along with the listing.
-    if ! listing=$(NO_COLOR=1 npx --yes "$SKILLS_CLI" add "$source" --list); then
-      printf '%s\n' "$listing" >&2
-      die "couldn't list the skills in $source"
-    fi
-    installed_from_source=$(skills_in_store "$source")
-    while IFS= read -r line; do
-      [[ $line =~ $name_line ]] || continue
-      name=${BASH_REMATCH[1]} listed_any=1
-      if is_line_of "$name" "$installed_from_source"; then
-        continue
-      elif [ -e "$SKILL_STORE/$name" ]; then
-        warn "$SKILL_STORE/$name wasn't installed from $source, so it's left alone"
-        continue
-      fi
-      missing+=("$name")
-    done <<<"$listing"
-    # The CLI fails when a source has no skills, so a listing without any
-    # names is one printed in a way this can't read, such as with FORCE_COLOR.
-    if [ -z "$listed_any" ]; then
-      printf '%s\n' "$listing" >&2
-      die "found no skill names in the skills CLI's listing of $source"
-    fi
-    [ ${#missing[@]} -gt 0 ] || continue
-
-    # Skill names have no spaces (see name_line).
-    names=${missing[*]}
-    info "installing skills from $source: ${names// /, }"
-    npx --yes "$SKILLS_CLI" add "$source" -g -a codex --skill "${missing[@]}" -y ||
-      die "installing skills from $source failed"
-  done
-}
 
 # link_skills TARGET SOURCE...: Link into the Target repo TARGET each skill in
 # the Skill store from one of the Skill sources SOURCE, as an absolute link
@@ -87,6 +39,35 @@ link_skills() {
     # match only folders: git sees a link as a file.
     rule=/.claude/skills/$name
     has_line "$exclude" "$rule" || append_line "$exclude" "$rule"
+  done
+}
+
+# remove_gone_links TARGET: remove each link in the Target repo TARGET's
+# .claude/skills that points into the Skill store, however it's written, at a
+# skill no longer there, and report it: the skill was removed from the store,
+# so the link leads nowhere. Leaves everything else there alone: the repo's
+# own skills, links elsewhere, even ones that lead nowhere, and links to
+# skills still in the store. A removed link's line in the exclude file stays:
+# it's harmless, and Linking uses it again if the skill comes back.
+remove_gone_links() {
+  local link to name
+  for link in "$1/.claude/skills"/*; do
+    [ -L "$link" ] || continue
+    # Where the link points, from the link's own folder when it's relative,
+    # and without the trailing slashes a link to a folder may have.
+    to=$(readlink "$link")
+    case $to in
+      /*) ;;
+      *) to=${link%/*}/$to ;;
+    esac
+    while [ "${to%/}" != "$to" ]; do to=${to%/}; done
+    name=${to##*/}
+    # The skill is gone, so only the folder it was in can be compared with
+    # the Skill store, by the filesystem, however that folder is spelled.
+    if [ "${to%/*}" -ef "$SKILL_STORE" ] && [ ! -e "$SKILL_STORE/$name" ]; then
+      rm "$link" || die "couldn't remove the link $link"
+      info "removed the link $link, as $name is no longer in the Skill store"
+    fi
   done
 }
 
@@ -123,20 +104,48 @@ is_store_link() {
 
 # skills_in_store SOURCE...: print, one per line, each skill in the Skill
 # store that the skills CLI's global lock records as Installed from one of the
-# Skill sources SOURCE.
+# sources SOURCE.
+skills_in_store() {
+  local name source _
+  stored_skills | while IFS=$'\t' read -r name source _; do
+    is_one_of "$source" "$@" || continue
+    printf '%s\n' "$name"
+  done
+}
+
+# stored_sources [NAME...]: print, once each and in order, the source of
+# each skill in the Skill store, or of the skills NAME... in it.
+stored_sources() {
+  stored_skills "$@" | cut -f2 | LC_ALL=C sort -u
+}
+
+# stored_skills [--from SOURCE] [NAME...]: print, one per line, each skill in
+# the Skill store that the skills CLI's global lock records with a source, as
+# NAME SOURCE COMMIT, separated by tabs: the source it was Installed from, as
+# the lock spells it, and the commit it was Installed at, or - when the lock
+# has none. With --from SOURCE, only the skills from SOURCE; with NAME...,
+# only the skills named. This is the one reader of the lock.
 #
-# The CLI writes its lock with JSON.stringify(lock, null, 2), so each skill's
-# entry is a line of its own at a fixed indent, with its fields one per line
-# beneath it:
+# The CLI writes its lock with JSON.stringify, every object's keys sorted and
+# indented by two spaces, so each skill's entry is a line of its own at a
+# fixed indent, with its fields one per line beneath it:
 #
 #   {
 #     "skills": {
 #       "tdd": {
+#         "commit": "665a2d04a818b88e57e5f535f958794134857c25",
+#         ...
 #         "source": "mattpocock/skills",
-skills_in_store() {
-  local lock line name="" in_skills=""
-  local skills_start='^  "skills": \{$' entry='^    "([a-z0-9._-]+)": \{$'
-  local source_field='^      "source": "([^"]*)",?$'
+#         ...
+#       },
+stored_skills() {
+  local from="" lock line name="" source="" commit="" in_skills=""
+  local skills_start='^  "skills": \{$' entry='^    "([a-z0-9._-]+)": \{$' entry_end='^    \},?$'
+  local field='^      "(source|commit)": "([^"]*)",?$'
+  if [ "${1:-}" = --from ]; then
+    from=$2
+    shift 2
+  fi
   # Where the CLI keeps its global lock.
   if [ -n "${XDG_STATE_HOME:-}" ]; then
     lock=$XDG_STATE_HOME/skills/.skill-lock.json
@@ -151,10 +160,19 @@ skills_in_store() {
     fi
     case $line in "  }"*) break ;; esac
     if [[ $line =~ $entry ]]; then
-      name=${BASH_REMATCH[1]}
-    elif [[ $line =~ $source_field ]] &&[ -n "$name" ] && [ -d "$SKILL_STORE/$name" ] &&
-      is_one_of "${BASH_REMATCH[1]}" "$@"; then
-      printf '%s\n' "$name"
+      name=${BASH_REMATCH[1]} source="" commit=""
+    elif [[ $line =~ $field ]]; then
+      case ${BASH_REMATCH[1]} in
+        source) source=${BASH_REMATCH[2]} ;;
+        commit) commit=${BASH_REMATCH[2]} ;;
+      esac
+    elif [[ $line =~ $entry_end ]] && [ -n "$name" ]; then
+      if [ -n "$source" ] && [ -d "$SKILL_STORE/$name" ] &&
+        { [ -z "$from" ] || [ "$source" = "$from" ]; } &&
+        { [ $# -eq 0 ] || is_one_of "$name" "$@"; }; then
+        printf '%s\t%s\t%s\n' "$name" "$source" "${commit:--}"
+      fi
+      name=""
     fi
   done <"$lock"
 }

@@ -1,0 +1,12 @@
+{
+  "name": "skills",
+  "version": "1.10.1",
+  "description": "A fake of the skills package's JS API, for the tests (see dist/index.mjs)",
+  "type": "module",
+  "exports": {
+    ".": {
+      "default": "./dist/index.mjs"
+    },
+    "./package.json": "./package.json"
+  }
+}

@@ -12,9 +12,13 @@ warn() {
   printf '%s: warning: %s\n' "${0##*/}" "$*" >&2
 }
 
-# die MESSAGE: report a failure on stderr and exit non-zero.
+# die MESSAGE...: report a failure on stderr, one line per MESSAGE, such as a
+# Tool's usage lines, and exit non-zero.
 die() {
-  printf '%s: %s\n' "${0##*/}" "$*" >&2
+  local message
+  for message in "$@"; do
+    printf '%s: %s\n' "${0##*/}" "$message" >&2
+  done
   exit 1
 }
 
