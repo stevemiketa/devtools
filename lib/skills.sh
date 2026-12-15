@@ -1,60 +1,17 @@
 # shellcheck shell=bash
 # The Skill store and Skill sources (see GLOSSARY.md and ADR-0001). Needs
-# lib/messages.sh, lib/files.sh, Node's npx on PATH, and git to Link skills
-# into a repo.
+# lib/messages.sh, lib/files.sh, and git to Link skills into a repo. Skills
+# enter the store only through devtools-skill, which Evaluates them first
+# (see lib/evaluation.sh and ADR-0002).
 
-# The skills CLI, pinned so that its flags and folder layout can't change
-# underneath devtools. It always runs as `npx --yes "$SKILLS_CLI" ...`:
-# without --yes, npx itself asks before fetching a package it hasn't cached.
+# The skills package, pinned so that its API, lock and folder layout can't
+# change underneath devtools. lib/evaluation.sh installs it at this version.
+# shellcheck disable=SC2034 # used by lib/evaluation.sh
 SKILLS_CLI=skills@1.10.1
 
-# The Skill store. `skills add -g -a codex` Installs here and nowhere else.
+# The Skill store. Installing globally for codex alone writes here and
+# nowhere else.
 SKILL_STORE=$HOME/.agents/skills
-
-# install_skills SOURCE...: Install into the Skill store each skill that a
-# Skill source publishes and the store doesn't hold yet. Never changes a skill
-# already in the store: one the skills CLI didn't Install from that source is
-# left alone, with a warning.
-install_skills() {
-  local source listing line name listed_any installed_from_source missing names
-  # A skill's line in the CLI's listing: its name, in the CLI's own alphabet
-  # for skill names. NO_COLOR keeps colour codes out of it, which the CLI
-  # otherwise adds when CI is set, even with its output captured.
-  local name_line='^│    ([a-z0-9._-]+)$'
-  for source in "$@"; do
-    listed_any="" missing=()
-    # The CLI prints its errors on stdout, along with the listing.
-    if ! listing=$(NO_COLOR=1 npx --yes "$SKILLS_CLI" add "$source" --list); then
-      printf '%s\n' "$listing" >&2
-      die "couldn't list the skills in $source"
-    fi
-    installed_from_source=$(skills_in_store "$source")
-    while IFS= read -r line; do
-      [[ $line =~ $name_line ]] || continue
-      name=${BASH_REMATCH[1]} listed_any=1
-      if is_line_of "$name" "$installed_from_source"; then
-        continue
-      elif [ -e "$SKILL_STORE/$name" ]; then
-        warn "$SKILL_STORE/$name wasn't installed from $source, so it's left alone"
-        continue
-      fi
-      missing+=("$name")
-    done <<<"$listing"
-    # The CLI fails when a source has no skills, so a listing without any
-    # names is one printed in a way this can't read, such as with FORCE_COLOR.
-    if [ -z "$listed_any" ]; then
-      printf '%s\n' "$listing" >&2
-      die "found no skill names in the skills CLI's listing of $source"
-    fi
-    [ ${#missing[@]} -gt 0 ] || continue
-
-    # Skill names have no spaces (see name_line).
-    names=${missing[*]}
-    info "installing skills from $source: ${names// /, }"
-    npx --yes "$SKILLS_CLI" add "$source" -g -a codex --skill "${missing[@]}" -y ||
-      die "installing skills from $source failed"
-  done
-}
 
 # link_skills TARGET SOURCE...: Link into the Target repo TARGET each skill in
 # the Skill store from one of the Skill sources SOURCE, as an absolute link
