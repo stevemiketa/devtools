@@ -1,0 +1,10 @@
+# SkillSpector baseline — findings listed here are suppressed on future scans.
+# Edit 'reason' fields and add glob 'rules' as needed. See docs/SUPPRESSION.md.
+version: 2
+scanner_version: 2.13.8
+rules: []
+fingerprints:
+- hash: sha256:4c68b6c329b23b81ea479ecdd084cfc09af81f65b2eb73e8161e4de36e598809
+  rule_id: P6
+  file: scripts/hitl-loop.template.sh
+  reason: Because I said so

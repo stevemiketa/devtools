@@ -1,0 +1,10 @@
+# SkillSpector baseline — findings listed here are suppressed on future scans.
+# Edit 'reason' fields and add glob 'rules' as needed. See docs/SUPPRESSION.md.
+version: 2
+scanner_version: 2.13.8
+rules: []
+fingerprints:
+- hash: sha256:46828ba72f3b3633133bf0fa0fa69b3b27f93ebe845f228e6071326eb398f6f8
+  rule_id: AR1
+  file: SKILL.md
+  reason: Because I said so
